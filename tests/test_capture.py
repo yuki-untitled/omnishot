@@ -387,3 +387,29 @@ def test_android_receiver_command(monkeypatch, use_raw, expected_tail):
                         lambda cmd, **kw: seen.append(cmd) or types.SimpleNamespace(stdout=b""))
     assert receiver._capture_once()[1] is None
     assert seen[0][-len(expected_tail):] == expected_tail
+
+
+def test_android_receiver_hides_console_window(monkeypatch):
+    # 仕様: docs/spec/bugs/LOCAL-048_WindowsでAndroidの撮影中にコンソールの窓が点滅する.md#受入基準
+    from omnishot import paths, stream_receivers
+    seen = []
+    receiver = stream_receivers.AndroidScreencapReceiver(["adb", "exec-out", "screencap"])
+    monkeypatch.setattr(stream_receivers.subprocess, "run",
+                        lambda cmd, **kw: seen.append(kw) or types.SimpleNamespace(stdout=b""))
+    receiver._capture_once()
+    assert seen[0]["creationflags"] == paths.CREATE_NO_WINDOW
+
+
+def test_every_subprocess_call_hides_console_window():
+    # 仕様: docs/spec/bugs/LOCAL-048_WindowsでAndroidの撮影中にコンソールの窓が点滅する.md#受入基準
+    import ast
+    import pathlib
+    missing = []
+    for path in pathlib.Path(capture.__file__).parent.glob("*.py"):
+        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+            if (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
+                    and isinstance(node.func.value, ast.Name) and node.func.value.id == "subprocess"
+                    and node.func.attr in ("run", "Popen", "call", "check_output", "check_call")
+                    and "creationflags" not in {k.arg for k in node.keywords}):
+                missing.append(f"{path.name}:{node.lineno}")
+    assert missing == []
