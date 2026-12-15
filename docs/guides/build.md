@@ -79,6 +79,8 @@ macOS arm64で `go vet ./...`、`go test ./...`、`go run ./cmd/package -offline
 
 手動ビルドは [.github/workflows/native.yml](../../.github/workflows/native.yml) の `Build` を実行します。3環境のアプリと同梱ツールの記録を成果物に添付し、公開は行いません。
 
+両CIは `actions/setup-go` で `go.mod` に指定したGo環境を用意します。ランナーのGo事前導入には依存しません。
+
 ## リリース手順
 
 1. 未確認のOS・実機の組み合わせを確認し、`docs/releases/vX.Y.Z.md` に変更点と未確認項目を記載します。
