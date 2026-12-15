@@ -1,0 +1,313 @@
+// 仕様: docs/spec/screenshot-capture.md、docs/spec/manual-capture.md、docs/spec/session-grouping.md
+package capture
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"image"
+	"sync"
+	"time"
+
+	"github.com/yuki-untitled/omnishot/internal/device"
+	"github.com/yuki-untitled/omnishot/internal/library"
+)
+
+type Config struct {
+	Mode, Prefix       string
+	Interval, Settling time.Duration
+	Frames             int
+}
+
+func DefaultConfig() Config {
+	return Config{Mode: "静的", Interval: 300 * time.Millisecond, Settling: time.Second, Frames: 3}
+}
+
+type Engine struct {
+	mu        sync.RWMutex
+	operation sync.Mutex
+	manual    sync.Mutex
+	Manager   *device.Manager
+	Store     *library.Store
+	Log       func(string)
+	Changed   func()
+	Failed    func(error)
+	config    Config
+	running   bool
+	active    device.Device
+	session   int
+	stream    *device.Stream
+	cancel    context.CancelFunc
+	done      chan struct{}
+}
+
+func New(m *device.Manager, s *library.Store, log func(string), changed func()) *Engine {
+	return &Engine{Manager: m, Store: s, Log: log, Changed: changed, config: DefaultConfig()}
+}
+func (e *Engine) Configure(c Config) { e.mu.Lock(); e.config = c; e.mu.Unlock() }
+func (e *Engine) Config() Config     { e.mu.RLock(); defer e.mu.RUnlock(); return e.config }
+func (e *Engine) Running() bool      { e.mu.RLock(); defer e.mu.RUnlock(); return e.running }
+
+// SetupAction serializes the complete action with capture start and stopped manual capture.
+func (e *Engine) SetupAction(ctx context.Context, d device.Device) (string, error) {
+	e.operation.Lock()
+	defer e.operation.Unlock()
+	if e.Running() {
+		return "", errors.New("撮影中は接続の変更を実行できません")
+	}
+	return e.Manager.SetupAction(ctx, d)
+}
+func (e *Engine) Start(ctx context.Context, id string) error {
+	e.operation.Lock()
+	defer e.operation.Unlock()
+	e.mu.Lock()
+	if e.running {
+		e.mu.Unlock()
+		return errors.New("撮影中です")
+	}
+	e.session = e.Store.Begin()
+	e.mu.Unlock()
+	d, err := e.Manager.Resolve(ctx, id)
+	if err != nil {
+		return err
+	}
+	ctx, cancel := context.WithCancel(ctx)
+	e.mu.Lock()
+	e.active = d
+	e.running = true
+	e.cancel = cancel
+	e.done = make(chan struct{})
+	done := e.done
+	e.mu.Unlock()
+	e.Changed()
+	go func() {
+		var runErr error
+		defer close(done)
+		defer func() {
+			e.mu.Lock()
+			e.running = false
+			e.stream = nil
+			e.session = 0
+			e.mu.Unlock()
+			e.Changed()
+			if runErr != nil && e.Failed != nil {
+				e.Failed(runErr)
+			}
+		}()
+		runErr = e.run(ctx, d)
+	}()
+	return nil
+}
+func (e *Engine) Stop() {
+	e.mu.RLock()
+	cancel, done := e.cancel, e.done
+	e.mu.RUnlock()
+	if cancel != nil {
+		cancel()
+	}
+	if done != nil {
+		<-done
+	}
+}
+func (e *Engine) WaitManual() { e.manual.Lock(); e.manual.Unlock() }
+func (e *Engine) Manual(ctx context.Context, id string) error {
+	if !e.manual.TryLock() {
+		return errors.New("手動撮影を処理中です")
+	}
+	defer e.manual.Unlock()
+	e.operation.Lock()
+	defer e.operation.Unlock()
+	e.mu.RLock()
+	running, d, s, session := e.running, e.active, e.stream, e.session
+	e.mu.RUnlock()
+	var img image.Image
+	if running {
+		if s == nil {
+			return errors.New("画面の受信を待っています")
+		}
+		frame, err := s.Latest()
+		if err != nil {
+			return err
+		}
+		img = frame.Image
+	} else {
+		session = 0
+		var err error
+		d, err = e.Manager.Resolve(ctx, id)
+		if err != nil {
+			return err
+		}
+		img, err = e.Manager.Single(ctx, d)
+		if err != nil {
+			return err
+		}
+	}
+	if img == nil {
+		return errors.New("画面を取得できませんでした。時間を置いて再度お試しください")
+	}
+	return e.save(img, d, e.Config().Prefix, true, session)
+}
+func (e *Engine) save(img image.Image, d device.Device, prefix string, manual bool, session int) error {
+	item, err := e.Store.Save(img, prefix, library.Metadata{DeviceName: d.Name, OS: d.OS, OSVersion: d.Version, Manual: manual}, session)
+	if err != nil {
+		return err
+	}
+	e.Log("撮影完了: " + item.File)
+	e.Changed()
+	return nil
+}
+func wait(ctx context.Context, d time.Duration) bool {
+	timer := time.NewTimer(d)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return false
+	case <-timer.C:
+		return true
+	}
+}
+func (e *Engine) run(ctx context.Context, d device.Device) error {
+	retries := 0
+	for ctx.Err() == nil {
+		stream, err := e.Manager.OpenStream(ctx, d)
+		if err == nil {
+			e.mu.Lock()
+			e.stream = stream
+			e.mu.Unlock()
+			e.Log("自動撮影を開始しました: " + d.Label())
+			err = e.consume(ctx, stream, d)
+			stream.Close()
+			e.mu.Lock()
+			e.stream = nil
+			e.mu.Unlock()
+		}
+		if ctx.Err() != nil {
+			e.Log("撮影を停止しました")
+			return nil
+		}
+		if retries >= 2 {
+			e.Log(fmt.Sprintf("撮影を停止しました: %v", err))
+			return err
+		}
+		retries++
+		e.Log(fmt.Sprintf("接続が切れました。再接続しています (%d/2): %v", retries, err))
+		if !wait(ctx, 1500*time.Millisecond) {
+			return nil
+		}
+		current, resolveErr := e.Manager.Resolve(ctx, d.ID)
+		if resolveErr != nil {
+			if ctx.Err() != nil {
+				return nil
+			}
+			e.Log(resolveErr.Error())
+			return resolveErr
+		}
+		d = current
+		e.mu.Lock()
+		e.active = d
+		e.mu.Unlock()
+	}
+	return nil
+}
+
+// 仕様: docs/spec/go-native-migration.md#受入基準 — 同じ画像列で撮影条件を検証する。
+type frameSource interface {
+	Latest() (device.Frame, error)
+}
+
+func (e *Engine) consume(ctx context.Context, s frameSource, d device.Device) error {
+	compare := comparison{}
+	var last uint64
+	stable := 0
+	captured := false
+	lastMode := ""
+	first := time.Now()
+	var lastCheck time.Time
+	for ctx.Err() == nil {
+		conf := e.Config()
+		delay := conf.Interval
+		if !lastCheck.IsZero() {
+			delay = max(10*time.Millisecond, conf.Interval-time.Since(lastCheck))
+		}
+		if !wait(ctx, delay) {
+			break
+		}
+		lastCheck = time.Now()
+		frame, err := s.Latest()
+		if err != nil {
+			return err
+		}
+		if frame.Image == nil {
+			if time.Since(first) > 15*time.Second {
+				return errors.New("画面を受信できません")
+			}
+			continue
+		}
+		if frame.Sequence == last {
+			continue
+		}
+		last = frame.Sequence
+		// 仕様: docs/spec/screenshot-capture.md#受入基準 — 待機中の設定変更も次の判定に反映する。
+		conf = e.Config()
+		if conf.Mode != lastMode {
+			stable = 0
+			captured = false
+			compare = comparison{}
+			lastMode = conf.Mode
+		}
+		changed, comparable := compare.changed(frame.Image, conf.Mode == "静的")
+		if !comparable {
+			stable = 0
+			captured = false
+			continue
+		}
+		take := false
+		if conf.Mode == "静的" {
+			if changed {
+				e.Log("変化を検知しました。待機しています…")
+				if !wait(ctx, conf.Settling) {
+					break
+				}
+				latest, er := s.Latest()
+				if er != nil {
+					return er
+				}
+				if latest.Image != nil {
+					frame = latest
+					last = latest.Sequence
+				}
+				take = true
+			}
+		} else {
+			if changed {
+				stable = 0
+				captured = false
+				e.Log("画面動作中…")
+			} else if !captured {
+				stable++
+				e.Log(fmt.Sprintf("静止確認: %d/%d", stable, conf.Frames))
+				if stable >= conf.Frames {
+					take = true
+					captured = true
+				}
+			}
+		}
+		if take {
+			e.mu.RLock()
+			session := e.session
+			e.mu.RUnlock()
+			if err := e.save(frame.Image, d, e.Config().Prefix, false, session); err != nil {
+				return err
+			}
+			compare.baseline(frame.Image)
+			if conf.Mode == "静的" {
+				if !wait(ctx, 500*time.Millisecond) {
+					break
+				}
+				current, _ := s.Latest()
+				last = current.Sequence
+			}
+		}
+	}
+	return ctx.Err()
+}

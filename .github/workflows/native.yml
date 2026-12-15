@@ -1,0 +1,54 @@
+# 仕様: docs/spec/go-native-migration.md#制約関連機能
+name: Build
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-latest
+            label: mac-arm64
+          - runner: macos-15-intel
+            label: mac-x64
+          - runner: windows-latest
+            label: windows-x64
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v7
+      # 仕様: docs/spec/bundled-tools.md（ハッシュを固定した取得物の再利用）
+      - uses: actions/cache@v5
+        with:
+          path: .cache/tooldeps
+          key: bundled-tools-${{ runner.os }}-${{ hashFiles('tool-dependencies.json') }}
+      - name: Check Go and C toolchain
+        shell: bash
+        run: |
+          go version
+          gcc --version
+      - name: Resolve modules
+        run: go mod download
+      - name: Vet
+        run: go vet ./...
+      - name: Test
+        run: go test ./...
+      - name: Build
+        run: go run ./cmd/package
+      - name: Archive Mac application
+        if: runner.os == 'macOS'
+        run: ditto -c -k --keepParent dist/OmniShot.app OmniShot-${{ matrix.label }}.zip
+      - name: Name Windows application
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: Move-Item dist/OmniShot.exe OmniShot-windows-x64.exe
+      - uses: actions/upload-artifact@v7
+        with:
+          name: OmniShot-${{ matrix.label }}-unverified
+          path: |
+            OmniShot-*.zip
+            OmniShot-*.exe
+            dist/tool-dependencies.json
+          if-no-files-found: error

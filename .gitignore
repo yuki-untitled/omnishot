@@ -1,12 +1,6 @@
 build/
 dist/
-*.spec
+.cache/tooldeps/
 .DS_Store
-__pycache__/
-*.pyc
 captures/
 selfIdentity.plist
-.venv/.pytest_cache/
-
-# リリースのビルドで、タグから作られる版の番号
-omnishot/_build_version.py

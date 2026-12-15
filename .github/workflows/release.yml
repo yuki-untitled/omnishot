@@ -1,90 +1,74 @@
+# 仕様: docs/spec/go-native-migration.md#制約関連機能
 # 手順: docs/guides/build.md#リリース手順
-# v から始まるタグを push すると、Mac 版（Apple Silicon・Intel）・Windows 版をビルドし、GitHub Releases の下書きに添付する。
 name: Release
-
 on:
   push:
     tags:
       - "v*"
-
 permissions:
   contents: write
-
 jobs:
-  build-mac:
-    # 仕様: docs/spec/native-window.md（Mac 版は Apple Silicon 向けと Intel 向けを、それぞれのランナーでビルドする）
-    # できる .app は、ビルドしたランナーと同じ CPU の Mac でだけ動く。
+  build:
     strategy:
+      fail-fast: false
       matrix:
         include:
           - runner: macos-latest
-            arch: arm64
+            label: mac-arm64
           - runner: macos-15-intel
-            arch: x64
+            label: mac-x64
+          - runner: windows-latest
+            label: windows-x64
     runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@v7
-      - uses: actions/setup-python@v7
+      # 仕様: docs/spec/bundled-tools.md（固定した取得物を毎回ハッシュ検証する）
+      - uses: actions/cache@v5
         with:
-          python-version: "3.14"
-      - name: Install dependencies
-        run: python -m pip install -r requirements-dev.txt -c constraints.txt
-      - name: Test
-        run: python -m pytest -q
-      - name: Write version
-        # 仕様: docs/spec/update-notification.md（配布物の版の番号を、リリースのタグと一致させる）
-        run: python -c "import os; open('omnishot/_build_version.py', 'w').write('APP_VERSION = %r\n' % os.environ['GITHUB_REF_NAME'])"
-      - name: Build
+          path: .cache/tooldeps
+          key: bundled-tools-${{ runner.os }}-${{ hashFiles('tool-dependencies.json') }}
+      - name: Check Go and C toolchain
+        shell: bash
         run: |
-          python -m PyInstaller --onedir --windowed \
-            --add-data "templates:templates" \
-            --add-data "static:static" \
-            --add-data "bin/mac:bin/mac" \
-            --name "OmniShot" \
-            --icon=myicon.icns \
-            --clean \
-            run.py
-      - name: Package
-        # ditto で固めて、.app の中の実行権限・シンボリックリンクを保つ
-        run: ditto -c -k --keepParent dist/OmniShot.app "OmniShot-${GITHUB_REF_NAME}-mac-${{ matrix.arch }}.zip"
-      - uses: actions/upload-artifact@v7
-        with:
-          name: mac-${{ matrix.arch }}
-          path: OmniShot-*-mac-${{ matrix.arch }}.zip
-
-  build-windows:
-    runs-on: windows-latest
-    steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-python@v7
-        with:
-          # pywebview が Windows で使う pythonnet の対応を待たずに済むよう、1つ前の版にする
-          python-version: "3.13"
-      - name: Install dependencies
-        run: python -m pip install -r requirements.txt -c constraints.txt
-      - name: Write version
-        # 仕様: docs/spec/update-notification.md（配布物の版の番号を、リリースのタグと一致させる）
-        run: python -c "import os; open('omnishot/_build_version.py', 'w').write('APP_VERSION = %r\n' % os.environ['GITHUB_REF_NAME'])"
-      - name: Build
-        run: >-
-          python -m PyInstaller --onefile --windowed
-          --add-data "templates;templates"
-          --add-data "static;static"
-          --add-data "bin/win;bin/win"
-          --name "OmniShot"
-          --icon="static/favicon.ico"
-          --clean
-          run.py
-      - name: Package
+          go version
+          gcc --version
+      - name: Resolve modules
+        run: go mod download
+      - name: Vet
+        run: go vet ./...
+      - name: Test
+        run: go test ./...
+      - name: Build tagged application
+        env:
+          OMNISHOT_VERSION: ${{ github.ref_name }}
+        shell: bash
+        run: go run ./cmd/package -version "$OMNISHOT_VERSION"
+      - name: Archive Mac application
+        if: runner.os == 'macOS'
+        env:
+          OMNISHOT_VERSION: ${{ github.ref_name }}
+        run: ditto -c -k --keepParent dist/OmniShot.app "OmniShot-${OMNISHOT_VERSION}-${{ matrix.label }}.zip"
+      - name: Name Windows application
+        if: runner.os == 'Windows'
+        env:
+          OMNISHOT_VERSION: ${{ github.ref_name }}
         shell: pwsh
-        run: Move-Item dist/OmniShot.exe "OmniShot-$env:GITHUB_REF_NAME-windows-x64.exe"
+        run: Move-Item dist/OmniShot.exe "OmniShot-$env:OMNISHOT_VERSION-windows-x64.exe"
+      - name: Name tool record
+        env:
+          OMNISHOT_VERSION: ${{ github.ref_name }}
+        shell: bash
+        run: cp dist/tool-dependencies.json "OmniShot-${OMNISHOT_VERSION}-${{ matrix.label }}-tools.json"
       - uses: actions/upload-artifact@v7
         with:
-          name: windows
-          path: OmniShot-*-windows-x64.exe
-
+          name: ${{ matrix.label }}
+          path: |
+            OmniShot-*.zip
+            OmniShot-*.exe
+            OmniShot-*-tools.json
+          if-no-files-found: error
   release:
-    needs: [build-mac, build-windows]
+    needs: build
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -94,7 +78,6 @@ jobs:
           merge-multiple: true
       - uses: softprops/action-gh-release@v3
         with:
-          # 公開する前に、ダウンロードして動作を確かめるため下書きにする
           draft: true
           name: OmniShot ${{ github.ref_name }}
           body_path: docs/releases/${{ github.ref_name }}.md

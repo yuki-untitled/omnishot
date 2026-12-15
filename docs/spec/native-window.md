@@ -1,5 +1,7 @@
 # ネイティブウィンドウ化 — アプリをブラウザ別窓ではなくネイティブウィンドウで表示する
 
+> 現行OmniShotはGo＋Fyneのみで提供する。[移行仕様](go-native-migration.md#go版の画面条件) の画面条件・保存領域を優先する。以下の機能要件は維持し、旧Web版固有の表示・通信方式は現行アプリには適用しない。
+
 ## Issue
 #LOCAL-005
 
@@ -28,9 +30,9 @@
 8. **ウィンドウの下限**: ウィンドウの端をドラッグして小さくしていくと、幅 940px・高さ 600px より小さくならないこと。この大きさで、撮影の設定欄が2行のまま（2行目の部品が3行目に折り返さず）表示されること。あわせて、ギャラリーの操作バー（全選択・選択解除・消去・ダウンロード・端末の絞り込み・並び順）・ログ欄が、切れたり重なったりせずに表示され、すべて操作できること。撮影中（ステータスが「Status: Capturing...」の、最も長い表示）でも、設定欄が2行のままであること。起動時の大きさは、幅 1280px・高さ 860px のままであること。
 
 ## 制約・関連機能
-- Web UI本体の機能は [screenshot-capture.md](screenshot-capture.md)・[gallery.md](gallery.md) を参照。
+- アプリ本体の機能は [screenshot-capture.md](screenshot-capture.md)・[gallery.md](gallery.md) を参照。
 - go-ios のトンネル用の識別情報は、ユーザーごとのアプリ用フォルダ（Mac: `~/Library/Application Support/OmniShot`、Windows: `%APPDATA%\OmniShot`）に保存する。Finder から起動したアプリは、作業フォルダに書き込めないため（[LOCAL-032](bugs/LOCAL-032_アプリ化するとiOSのトンネルが起動できずトンネルの起動が連鎖し続ける.md)）。終了時の後始末では消さない。
-- ビルド時の前提条件（Windowsの WebView2 Runtime 等）は [../guides/build.md](../guides/build.md) を参照。
+- ビルド時の前提条件（Go・Cコンパイラ）は [../guides/build.md](../guides/build.md) を参照。
 
 ## 変更理由
 - issue #LOCAL-005: 「ブラウザ別窓であることのUX上の不便さ」というユーザーからの課題提起を受け、ネイティブウィンドウ化の仕様として新規作成。Mac上での実ビルド・起動・ウィンドウを閉じた際の後始末までは実機確認済み。Windows側の実機確認は未実施。

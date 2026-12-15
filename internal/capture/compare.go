@@ -1,0 +1,90 @@
+// 仕様: docs/spec/screenshot-capture.md、docs/spec/bugs/LOCAL-019_動的モードで操作を止めてから撮影までが遅く連続した操作で撮り漏れる.md
+package capture
+
+import (
+	"image"
+	"math"
+	"sort"
+)
+
+type comparison struct {
+	pixels  []byte
+	size    image.Point
+	history []float64
+}
+
+func comparisonImage(img image.Image) []byte {
+	bounds := img.Bounds()
+	w, h := max(1, bounds.Dx()/2), max(1, bounds.Dy()/2)
+	// Area-weighted half-size grayscale, followed by a 3x3 median with replicated edges.
+	small := make([]byte, w*h)
+	for y := 0; y < h; y++ {
+		y0, y1 := float64(y*bounds.Dy())/float64(h), float64((y+1)*bounds.Dy())/float64(h)
+		for x := 0; x < w; x++ {
+			x0, x1 := float64(x*bounds.Dx())/float64(w), float64((x+1)*bounds.Dx())/float64(w)
+			sum, weight := 0.0, 0.0
+			for sy := int(y0); sy < int(math.Ceil(y1)); sy++ {
+				for sx := int(x0); sx < int(math.Ceil(x1)); sx++ {
+					r, g, b, _ := img.At(bounds.Min.X+sx, bounds.Min.Y+sy).RGBA()
+					gray := (int(r>>8)*4899 + int(g>>8)*9617 + int(b>>8)*1868 + 8192) >> 14
+					a := (math.Min(x1, float64(sx+1)) - math.Max(x0, float64(sx))) * (math.Min(y1, float64(sy+1)) - math.Max(y0, float64(sy)))
+					sum += float64(gray) * a
+					weight += a
+				}
+			}
+			small[y*w+x] = byte(math.Round(sum / weight))
+		}
+	}
+	out := make([]byte, len(small))
+	for y := 0; y < h; y++ {
+		for x := 0; x < w; x++ {
+			var v [9]int
+			k := 0
+			for dy := -1; dy <= 1; dy++ {
+				for dx := -1; dx <= 1; dx++ {
+					v[k] = int(small[min(h-1, max(0, y+dy))*w+min(w-1, max(0, x+dx))])
+					k++
+				}
+			}
+			sort.Ints(v[:])
+			out[y*w+x] = byte(v[4])
+		}
+	}
+	return out
+}
+func (c *comparison) baseline(img image.Image) {
+	c.pixels = comparisonImage(img)
+	c.size = img.Bounds().Size()
+	c.history = nil
+}
+
+// 仕様: docs/spec/screenshot-capture.md#受入基準 — 比較基準の画像は静止確認に含めない。
+func (c *comparison) changed(img image.Image, movingAverage bool) (changed, comparable bool) {
+	p := comparisonImage(img)
+	if len(c.pixels) == 0 || img.Bounds().Size() != c.size {
+		c.pixels, c.size = p, img.Bounds().Size()
+		c.history = nil
+		return false, false
+	}
+	score := 0.0
+	for i, v := range p {
+		score += math.Abs(float64(v) - float64(c.pixels[i]))
+	}
+	score /= float64(len(p))
+	if movingAverage {
+		c.history = append(c.history, score)
+		if len(c.history) > 3 {
+			c.history = c.history[1:]
+		}
+		score = 0
+		for _, v := range c.history {
+			score += v
+		}
+		score /= float64(len(c.history))
+	}
+	if score > 0.25 {
+		c.pixels = p
+		return true, true
+	}
+	return false, true
+}
