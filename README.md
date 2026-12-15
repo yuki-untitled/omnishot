@@ -6,7 +6,7 @@ OmniShot は、iOS および Android 端末の画面変化を検知し、自動�
 
 OmniShotはGo＋Fyneで構築したデスクトップアプリです。画面を含めてGoで実装し、Python・WebView・ローカルWebサーバーは使用しません。adb・go-iosを同梱します。
 
-Mac Apple SiliconとUSB接続のiPhoneでは撮影処理を確認済みです。Android実機・Windows・Intel Mac、および配布物による全項目の受入確認は未完了です。過去に公開したリリースは旧実装のままで、次回以降の配布ビルドからGoアプリになります。
+Mac Apple SiliconとUSB接続のiPhoneでは撮影処理を確認済みです。Android実機・Windows・Intel Mac、および配布物による全項目の受入確認は未完了です。v2.0.0以降の配布ビルドはGoアプリです。Mac 2環境とWindows x64でCIの検査・テスト・パッケージ生成を確認しています。
 
 - [開発手順](docs/guides/development.md)
 - [ビルド・リリース手順](docs/guides/build.md)

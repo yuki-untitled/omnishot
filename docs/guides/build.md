@@ -71,7 +71,9 @@ go run ./cmd/package -version v1.0.0
 
 macOS arm64で `go vet ./...`、`go test ./...`、`go run ./cmd/package -offline-tools` が成功しました。生成物は `dist/OmniShot.app` です。リンク時に `ignoring duplicate libraries: '-lobjc'` の警告が出ますが、ビルドは成功しています。
 
-画面は940×600と1280×860のソフトウェア描画で確認済みです。USB接続のiPhoneではGo撮影処理の手動・動的自動撮影を確認済みですが、実ウィンドウ上のホバー・ドラッグ操作、Android実機、Windows x64・Intel Macのビルドと動作は未確認です。
+画面は940×600と1280×860のソフトウェア描画で確認済みです。USB接続のiPhoneではGo撮影処理の手動・動的自動撮影を確認済みですが、実ウィンドウ上のホバー・ドラッグ操作、Android実機、Windows x64・Intel Macの実動作は未確認です。
+
+同日の[3環境CI](https://github.com/yuki-untitled/omnishot/actions/runs/49491448589)では、Mac arm64・Intel、Windows x64の全環境で静的検査・テスト・パッケージ生成が成功しました。実動作の確認状況は上記と区別します。
 
 ## 配布前の確認
 
