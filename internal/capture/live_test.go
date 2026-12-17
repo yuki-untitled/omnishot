@@ -32,6 +32,13 @@ func TestLiveUSB(t *testing.T) {
 		t.Fatal(err)
 	}
 	manager := &device.Manager{Bin: bin, Config: config, Log: func(message string) { t.Log(message) }}
+	// 仕様: docs/spec/native-window.md（通信処理を終了後に残さない）
+	// 実機テストも成功・失敗の両方で、起動した通信処理を後始末する。
+	t.Cleanup(func() {
+		cleanup, cancel := context.WithTimeout(context.Background(), 12*time.Second)
+		defer cancel()
+		manager.Cleanup(cleanup)
+	})
 	devices := manager.List(ctx)
 	if len(devices) != 1 {
 		t.Fatalf("connect exactly one USB device; found %d", len(devices))
@@ -102,60 +109,65 @@ func TestLiveUSB(t *testing.T) {
 			}
 		}
 	})
-	t.Run("DynamicManualAndStop", func(t *testing.T) {
-		config := capture.DefaultConfig()
-		config.Mode = "動的"
-		engine.Configure(config)
-		if err := engine.Start(ctx, d.ID); err != nil {
-			t.Fatal(err)
-		}
-		defer engine.Stop()
-		count := func() (int, int) {
-			automatic, total := 0, 0
-			for _, group := range store.Groups("すべて", false) {
-				for _, item := range group.Items {
-					total++
-					if !item.Meta.Manual {
-						automatic++
+	// 仕様: docs/spec/screenshot-capture.md#受入基準、docs/spec/manual-capture.md#受入基準
+	for _, mode := range []struct{ name, value string }{{"Dynamic", "動的"}, {"Static", "静的"}} {
+		t.Run(mode.name+"ManualAndStop", func(t *testing.T) {
+			config := capture.DefaultConfig()
+			config.Mode = mode.value
+			engine.Configure(config)
+			count := func() (int, int) {
+				automatic, total := 0, 0
+				for _, group := range store.Groups("すべて", false) {
+					for _, item := range group.Items {
+						total++
+						if !item.Meta.Manual {
+							automatic++
+						}
 					}
 				}
+				return automatic, total
 			}
-			return automatic, total
-		}
-		deadline := time.NewTimer(20 * time.Second)
-		defer deadline.Stop()
-		tick := time.NewTicker(100 * time.Millisecond)
-		defer tick.Stop()
-		for {
-			automatic, _ := count()
-			if automatic > 0 {
-				break
+			// 前のモードで保存した画像を、このモードの成功に数えない。
+			previousAutomatic, _ := count()
+			if err := engine.Start(ctx, d.ID); err != nil {
+				t.Fatal(err)
 			}
-			if !engine.Running() {
-				t.Fatal("automatic capture stopped before saving")
+			defer engine.Stop()
+			deadline := time.NewTimer(20 * time.Second)
+			defer deadline.Stop()
+			tick := time.NewTicker(100 * time.Millisecond)
+			defer tick.Stop()
+			for {
+				automatic, _ := count()
+				if automatic > previousAutomatic {
+					break
+				}
+				if !engine.Running() {
+					t.Fatal("automatic capture stopped before saving")
+				}
+				select {
+				case <-ctx.Done():
+					t.Fatal(ctx.Err())
+				case <-deadline.C:
+					t.Fatal("no automatic capture within 20s; keep the device screen still and retry")
+				case <-tick.C:
+				}
 			}
-			select {
-			case <-ctx.Done():
-				t.Fatal(ctx.Err())
-			case <-deadline.C:
-				t.Fatal("no dynamic capture within 20s; keep the device screen still and retry")
-			case <-tick.C:
+			_, before := count()
+			if err := engine.Manual(ctx, d.ID); err != nil {
+				t.Fatal(err)
 			}
-		}
-		_, before := count()
-		if err := engine.Manual(ctx, d.ID); err != nil {
-			t.Fatal(err)
-		}
-		_, after := count()
-		if after != before+1 {
-			t.Fatal("manual capture during automatic capture did not add one image")
-		}
-		started := time.Now()
-		engine.Stop()
-		if engine.Running() {
-			t.Fatal("engine remains running after Stop")
-		}
-		t.Logf("dynamic PNG, concurrent manual PNG, and stop verified (stop: %s)", time.Since(started).Round(time.Millisecond))
-	})
+			_, after := count()
+			if after != before+1 {
+				t.Fatal("manual capture during automatic capture did not add one image")
+			}
+			started := time.Now()
+			engine.Stop()
+			if engine.Running() {
+				t.Fatal("engine remains running after Stop")
+			}
+			t.Logf("%s PNG, concurrent manual PNG, and stop verified (stop: %s)", mode.name, time.Since(started).Round(time.Millisecond))
+		})
+	}
 
 }

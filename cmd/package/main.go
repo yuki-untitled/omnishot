@@ -1,5 +1,6 @@
 // 仕様: docs/spec/go-native-migration.md#制約関連機能
-// Native packaging runs on the target OS because the Fyne desktop driver uses CGO.
+// 仕様: docs/spec/web-ui-migration.md（TypeScript画面を同梱する）
+// Native packaging runs on the target OS because the desktop driver uses CGO.
 package main
 
 import (
@@ -25,6 +26,19 @@ func main() {
 	}
 	if runtime.GOOS != "darwin" && runtime.GOOS != "windows" {
 		fail(fmt.Errorf("package on macOS or Windows"))
+	}
+	// Build local assets before embedding; no Node runtime is shipped to users.
+	npm := "npm"
+	if runtime.GOOS == "windows" {
+		npm = "npm.cmd"
+	}
+	for _, args := range [][]string{{"ci", "--ignore-scripts", "--no-audit", "--no-fund"}, {"run", "build"}} {
+		frontend := exec.Command(npm, args...)
+		frontend.Dir = "frontend"
+		frontend.Stdout, frontend.Stderr = os.Stdout, os.Stderr
+		if err := frontend.Run(); err != nil {
+			fail(fmt.Errorf("TypeScript UI: %w", err))
+		}
 	}
 	// 仕様: docs/spec/bundled-tools.md#受入基準
 	platform := "mac"
@@ -82,11 +96,25 @@ func main() {
 	} else {
 		flags += " -H=windowsgui"
 	}
-	cmd := exec.Command("go", "build", "-trimpath", "-ldflags", flags, "-o", output, "./cmd/omnishot")
+	cmd := exec.Command("go", "build", "-tags", "production", "-trimpath", "-ldflags", flags, "-o", output, "./cmd/omnishot")
 	cmd.Env = append(os.Environ(), "CGO_ENABLED=1")
 	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
 	if err := cmd.Run(); err != nil {
 		fail(err)
+	}
+	// 仕様: docs/spec/bugs/LOCAL-051_Mac配布アプリの署名検証が失敗する.md#受入基準
+	if runtime.GOOS == "darwin" {
+		bundlePath := filepath.Join("dist", "OmniShot.app")
+		for _, args := range [][]string{
+			{"--force", "--sign", "-", "--timestamp=none", bundlePath},
+			{"--verify", "--deep", "--strict", "--verbose=2", bundlePath},
+		} {
+			sign := exec.Command("codesign", args...)
+			sign.Stdout, sign.Stderr = os.Stdout, os.Stderr
+			if err := sign.Run(); err != nil {
+				fail(fmt.Errorf("Mac app signature: %w", err))
+			}
+		}
 	}
 	manifest, err := os.ReadFile(tooldeps.LockPath)
 	if err != nil {

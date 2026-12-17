@@ -8,9 +8,10 @@ import (
 )
 
 type comparison struct {
-	pixels  []byte
-	size    image.Point
-	history []float64
+	pixels   []byte
+	compared []byte
+	size     image.Point
+	history  []float64
 }
 
 func comparisonImage(img image.Image) []byte {
@@ -18,22 +19,10 @@ func comparisonImage(img image.Image) []byte {
 	w, h := max(1, bounds.Dx()/2), max(1, bounds.Dy()/2)
 	// Area-weighted half-size grayscale, followed by a 3x3 median with replicated edges.
 	small := make([]byte, w*h)
-	for y := 0; y < h; y++ {
-		y0, y1 := float64(y*bounds.Dy())/float64(h), float64((y+1)*bounds.Dy())/float64(h)
-		for x := 0; x < w; x++ {
-			x0, x1 := float64(x*bounds.Dx())/float64(w), float64((x+1)*bounds.Dx())/float64(w)
-			sum, weight := 0.0, 0.0
-			for sy := int(y0); sy < int(math.Ceil(y1)); sy++ {
-				for sx := int(x0); sx < int(math.Ceil(x1)); sx++ {
-					r, g, b, _ := img.At(bounds.Min.X+sx, bounds.Min.Y+sy).RGBA()
-					gray := (int(r>>8)*4899 + int(g>>8)*9617 + int(b>>8)*1868 + 8192) >> 14
-					a := (math.Min(x1, float64(sx+1)) - math.Max(x0, float64(sx))) * (math.Min(y1, float64(sy+1)) - math.Max(y0, float64(sy)))
-					sum += float64(gray) * a
-					weight += a
-				}
-			}
-			small[y*w+x] = byte(math.Round(sum / weight))
-		}
+	if nrgba, ok := img.(*image.NRGBA); ok && bounds.Dx() > 0 && bounds.Dy() > 0 && bounds.Dx()%2 == 0 && bounds.Dy()%2 == 0 && nrgba.Opaque() {
+		opaqueHalfGray(nrgba, small, w, h)
+	} else {
+		areaHalfGray(img, small, w, h)
 	}
 	out := make([]byte, len(small))
 	for y := 0; y < h; y++ {
@@ -52,8 +41,59 @@ func comparisonImage(img image.Image) []byte {
 	}
 	return out
 }
+
+// 仕様: docs/spec/screenshot-capture.md#比較処理の性能と互換性
+// Only opaque, even-sized NRGBA images use integer 2x2 averaging.
+// Pix starts at Rect.Min, including for subimages with a larger stride.
+func opaqueHalfGray(img *image.NRGBA, small []byte, w, h int) {
+	for y := 0; y < h; y++ {
+		for x := 0; x < w; x++ {
+			sum := 0
+			for dy := 0; dy < 2; dy++ {
+				i := (2*y+dy)*img.Stride + 8*x
+				for dx := 0; dx < 2; dx++ {
+					p := img.Pix[i+4*dx:]
+					sum += (int(p[0])*4899 + int(p[1])*9617 + int(p[2])*1868 + 8192) >> 14
+				}
+			}
+			small[y*w+x] = byte((sum + 2) / 4)
+		}
+	}
+}
+
+// 仕様: docs/spec/screenshot-capture.md#比較処理の性能と互換性
+// Preserve area weighting and premultiplied color conversion for other images.
+func areaHalfGray(img image.Image, small []byte, w, h int) {
+	bounds := img.Bounds()
+	for y := 0; y < h; y++ {
+		y0, y1 := float64(y*bounds.Dy())/float64(h), float64((y+1)*bounds.Dy())/float64(h)
+		for x := 0; x < w; x++ {
+			x0, x1 := float64(x*bounds.Dx())/float64(w), float64((x+1)*bounds.Dx())/float64(w)
+			sum, weight := 0.0, 0.0
+			for sy := int(y0); sy < int(math.Ceil(y1)); sy++ {
+				for sx := int(x0); sx < int(math.Ceil(x1)); sx++ {
+					r, g, b, _ := img.At(bounds.Min.X+sx, bounds.Min.Y+sy).RGBA()
+					gray := (int(r>>8)*4899 + int(g>>8)*9617 + int(b>>8)*1868 + 8192) >> 14
+					a := (math.Min(x1, float64(sx+1)) - math.Max(x0, float64(sx))) * (math.Min(y1, float64(sy+1)) - math.Max(y0, float64(sy)))
+					sum += float64(gray) * a
+					weight += a
+				}
+			}
+			small[y*w+x] = byte(math.Round(sum / weight))
+		}
+	}
+}
+
+// 仕様: docs/spec/screenshot-capture.md#取得画像の受け渡しと保存後の比較
+// Dynamic capture saves exactly the frame just compared, including filtered noise.
+func (c *comparison) rebaseCompared() {
+	c.pixels = c.compared
+	c.history = nil
+}
+
 func (c *comparison) baseline(img image.Image) {
 	c.pixels = comparisonImage(img)
+	c.compared = nil
 	c.size = img.Bounds().Size()
 	c.history = nil
 }
@@ -61,6 +101,7 @@ func (c *comparison) baseline(img image.Image) {
 // 仕様: docs/spec/screenshot-capture.md#受入基準 — 比較基準の画像は静止確認に含めない。
 func (c *comparison) changed(img image.Image, movingAverage bool) (changed, comparable bool) {
 	p := comparisonImage(img)
+	c.compared = p
 	if len(c.pixels) == 0 || img.Bounds().Size() != c.size {
 		c.pixels, c.size = p, img.Bounds().Size()
 		c.history = nil

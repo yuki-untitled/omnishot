@@ -4,3 +4,7 @@ dist/
 .DS_Store
 captures/
 selfIdentity.plist
+frontend/node_modules/
+!frontend/dist/
+frontend/dist/*
+!frontend/dist/.gitkeep

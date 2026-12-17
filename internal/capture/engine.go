@@ -32,13 +32,15 @@ type Engine struct {
 	Log       func(string)
 	Changed   func()
 	Failed    func(error)
-	config    Config
-	running   bool
-	active    device.Device
-	session   int
-	stream    *device.Stream
-	cancel    context.CancelFunc
-	done      chan struct{}
+	// 仕様: docs/spec/capture-performance.md（開始前に設定する任意の計測窓口）
+	Trace   func(Timing)
+	config  Config
+	running bool
+	active  device.Device
+	session int
+	stream  *device.Stream
+	cancel  context.CancelFunc
+	done    chan struct{}
 }
 
 func New(m *device.Manager, s *library.Store, log func(string), changed func()) *Engine {
@@ -148,12 +150,33 @@ func (e *Engine) Manual(ctx context.Context, id string) error {
 	return e.save(img, d, e.Config().Prefix, true, session)
 }
 func (e *Engine) save(img image.Image, d device.Device, prefix string, manual bool, session int) error {
-	item, err := e.Store.Save(img, prefix, library.Metadata{DeviceName: d.Name, OS: d.OS, OSVersion: d.Version, Manual: manual}, session)
+	started := e.traceStart()
+	meta := library.Metadata{DeviceName: d.Name, OS: d.OS, OSVersion: d.Version, Manual: manual}
+	var item library.Item
+	var detail library.SaveTiming
+	var err error
+	if e.Trace != nil {
+		item, detail, err = e.Store.SaveMeasured(img, prefix, meta, session)
+	} else {
+		item, err = e.Store.Save(img, prefix, meta, session)
+	}
 	if err != nil {
 		return err
 	}
+	if e.Trace != nil {
+		savedAt := time.Now()
+		e.trace(Timing{Stage: "save_wait", At: detail.LockedAt, Duration: detail.LockWait})
+		e.trace(Timing{Stage: "png", At: detail.PNGAt, Duration: detail.PNG})
+		e.trace(Timing{Stage: "metadata", At: detail.MetadataAt, Duration: detail.Metadata, Failed: detail.MetadataFailed})
+		e.trace(Timing{Stage: "save", At: savedAt, Duration: savedAt.Sub(started)})
+	}
+
+	notifiedAt := e.traceStart()
 	e.Log("撮影完了: " + item.File)
 	e.Changed()
+	if e.Trace != nil {
+		e.trace(Timing{Stage: "notify", At: time.Now(), Duration: time.Since(notifiedAt)})
+	}
 	return nil
 }
 func wait(ctx context.Context, d time.Duration) bool {
@@ -232,8 +255,32 @@ func (e *Engine) consume(ctx context.Context, s frameSource, d device.Device) er
 		if !wait(ctx, delay) {
 			break
 		}
+		// 仕様: docs/spec/screenshot-capture.md#取得画像の受け渡しと保存後の比較
+		// The interval has elapsed. Wait for a fresh frame without another polling interval.
+		var frame device.Frame
+		var err error
+		if source, ok := s.(interface {
+			WaitLatest(context.Context, uint64) (device.Frame, error)
+		}); ok {
+			receiveCtx := ctx
+			var cancel context.CancelFunc
+			if last == 0 {
+				receiveCtx, cancel = context.WithDeadline(ctx, first.Add(15*time.Second))
+			}
+			frame, err = source.WaitLatest(receiveCtx, last)
+			if cancel != nil {
+				cancel()
+			}
+			if errors.Is(err, context.DeadlineExceeded) && ctx.Err() == nil {
+				return errors.New("画面を受信できません")
+			}
+		} else {
+			frame, err = s.Latest()
+		}
 		lastCheck = time.Now()
-		frame, err := s.Latest()
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
 		if err != nil {
 			return err
 		}
@@ -246,7 +293,21 @@ func (e *Engine) consume(ctx context.Context, s frameSource, d device.Device) er
 		if frame.Sequence == last {
 			continue
 		}
+		previous := last
 		last = frame.Sequence
+		if e.Trace != nil {
+			event := Timing{Stage: "observe", At: lastCheck, Sequence: frame.Sequence, ReceivedAt: frame.ReceivedAt}
+			if d.OS == "Android" {
+				event.RequestedAt = frame.At
+			}
+			if previous != 0 && frame.Sequence > previous {
+				event.Skipped = frame.Sequence - previous - 1
+			}
+			if source, ok := s.(interface{ RejectedFrames() uint64 }); ok {
+				event.Rejected = source.RejectedFrames()
+			}
+			e.trace(event)
+		}
 		// 仕様: docs/spec/screenshot-capture.md#受入基準 — 待機中の設定変更も次の判定に反映する。
 		conf = e.Config()
 		if conf.Mode != lastMode {
@@ -255,7 +316,11 @@ func (e *Engine) consume(ctx context.Context, s frameSource, d device.Device) er
 			compare = comparison{}
 			lastMode = conf.Mode
 		}
+		comparedAt := e.traceStart()
 		changed, comparable := compare.changed(frame.Image, conf.Mode == "静的")
+		if e.Trace != nil {
+			e.trace(Timing{Stage: "compare", At: comparedAt, Duration: time.Since(comparedAt), Sequence: frame.Sequence, Changed: changed, Comparable: comparable})
+		}
 		if !comparable {
 			stable = 0
 			captured = false
@@ -293,13 +358,21 @@ func (e *Engine) consume(ctx context.Context, s frameSource, d device.Device) er
 			}
 		}
 		if take {
+			if e.Trace != nil {
+				e.trace(Timing{Stage: "decision", At: time.Now(), Sequence: frame.Sequence})
+			}
 			e.mu.RLock()
 			session := e.session
 			e.mu.RUnlock()
 			if err := e.save(frame.Image, d, e.Config().Prefix, false, session); err != nil {
 				return err
 			}
-			compare.baseline(frame.Image)
+			// 仕様: docs/spec/screenshot-capture.md#取得画像の受け渡しと保存後の比較
+			if conf.Mode == "静的" {
+				compare.baseline(frame.Image)
+			} else {
+				compare.rebaseCompared()
+			}
 			if conf.Mode == "静的" {
 				if !wait(ctx, 500*time.Millisecond) {
 					break

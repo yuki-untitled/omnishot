@@ -54,13 +54,35 @@ type Group struct {
 	Session Session
 	Items   []Item
 }
+
+// 仕様: docs/spec/capture-metadata.md#保存処理の性能
+// Buffers remain GC-reclaimable; compression remains at the default level.
+type pngBufferPool struct{ sync.Pool }
+
+func (p *pngBufferPool) Get() *png.EncoderBuffer {
+	if b := p.Pool.Get(); b != nil {
+		return b.(*png.EncoderBuffer)
+	}
+	return new(png.EncoderBuffer)
+}
+func (p *pngBufferPool) Put(b *png.EncoderBuffer) { p.Pool.Put(b) }
+
+// 仕様: docs/spec/capture-performance.md#改善段階2〜4の計測
+// Phase endpoints; UI notification and rendering are outside Store.
+type SaveTiming struct {
+	MetadataFailed              bool
+	LockWait, PNG, Metadata     time.Duration
+	LockedAt, PNGAt, MetadataAt time.Time
+}
+
 type Store struct {
-	mu       sync.RWMutex
-	Dir      string
-	items    map[string]Item
-	sessions map[int]Session
-	next     int
-	Warning  func(error)
+	pngBuffers pngBufferPool
+	mu         sync.RWMutex
+	Dir        string
+	items      map[string]Item
+	sessions   map[int]Session
+	next       int
+	Warning    func(error)
 }
 
 func New(dir string) (*Store, error) {
@@ -120,7 +142,27 @@ func (s *Store) persist() error {
 	return os.Rename(tmp, filepath.Join(s.Dir, "metadata.json"))
 }
 func (s *Store) Save(img image.Image, prefix string, meta Metadata, session int) (Item, error) {
+	return s.save(img, prefix, meta, session, nil)
+}
+
+// 仕様: docs/spec/capture-performance.md#改善段階2〜4の計測
+func (s *Store) SaveMeasured(img image.Image, prefix string, meta Metadata, session int) (Item, SaveTiming, error) {
+	var timing SaveTiming
+	item, err := s.save(img, prefix, meta, session, &timing)
+	return item, timing, err
+}
+
+// 仕様: docs/spec/capture-metadata.md#保存処理の性能
+func (s *Store) save(img image.Image, prefix string, meta Metadata, session int, timing *SaveTiming) (Item, error) {
+	var started time.Time
+	if timing != nil {
+		started = time.Now()
+	}
 	s.mu.Lock()
+	if timing != nil {
+		timing.LockedAt = time.Now()
+		timing.LockWait = timing.LockedAt.Sub(started)
+	}
 	defer s.mu.Unlock()
 	at := time.Now()
 	meta.CapturedAt = at.Format("2006-01-02 15:04:05")
@@ -150,7 +192,11 @@ func (s *Store) Save(img image.Image, prefix string, meta Metadata, session int)
 	if err != nil {
 		return Item{}, err
 	}
-	err = png.Encode(f, img)
+	if timing != nil {
+		started = time.Now()
+	}
+	encoder := png.Encoder{BufferPool: &s.pngBuffers}
+	err = encoder.Encode(f, img)
 	closeErr := f.Close()
 	if err == nil {
 		err = closeErr
@@ -159,11 +205,24 @@ func (s *Store) Save(img image.Image, prefix string, meta Metadata, session int)
 		os.Remove(filepath.Join(s.Dir, file))
 		return Item{}, err
 	}
+	if timing != nil {
+		timing.PNGAt = time.Now()
+		timing.PNG = timing.PNGAt.Sub(started)
+	}
 	item := Item{File: file, At: at, Session: session, Meta: meta}
 	s.items[file] = item
 	// Metadata failure must not invalidate an already written image.
-	if err := s.persist(); err != nil && s.Warning != nil {
-		s.Warning(err)
+	if timing != nil {
+		started = time.Now()
+	}
+	metadataErr := s.persist()
+	if timing != nil {
+		timing.MetadataAt = time.Now()
+		timing.Metadata = timing.MetadataAt.Sub(started)
+		timing.MetadataFailed = metadataErr != nil
+	}
+	if metadataErr != nil && s.Warning != nil {
+		s.Warning(metadataErr)
 	}
 	if v, ok := s.sessions[session]; ok && len(v.Order) > 0 {
 		v.Order = append(v.Order, file)
@@ -188,6 +247,19 @@ func (s *Store) path(file string) (string, error) {
 	}
 	return p, nil
 }
+
+// 仕様: docs/spec/gallery.md#縮小画像の再利用
+// Validate membership and the original file without reading its contents.
+func (s *Store) Check(file string) error {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if _, ok := s.items[file]; !ok {
+		return os.ErrNotExist
+	}
+	_, err := s.path(file)
+	return err
+}
+
 func (s *Store) Read(file string) ([]byte, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()

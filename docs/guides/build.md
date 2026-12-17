@@ -1,10 +1,10 @@
 # OmniShotのパッケージ化
 
-[移行仕様](../spec/go-native-migration.md) に基づく、WebViewを使用しないGo＋Fyne版の手順です。開発・配布ともGoアプリのみを対象とします。
+[UI移行仕様](../spec/web-ui-migration.md)に基づく、Go＋Wails＋TypeScript版の手順です。
 
 ## 準備
 
-Go 1.24以降と、Fyneのデスクトップ描画に必要なCコンパイラを用意します。MacはXcode Command Line Tools、Windows x64はMinGW-w64のGCCを使用し、`go` と `gcc` をPATHに通してください。ビルドは対象OSと対象CPUの環境で行います。Go版の利用者にはGo・GCC・Pythonのインストールは不要です。
+Go 1.25以降、Node.js 24（npm）、デスクトップ描画に必要なCコンパイラを用意します。MacはXcode Command Line Tools、Windows x64はMinGW-w64のGCCを使用し、`go` と `gcc` をPATHに通してください。ビルドは対象OSと対象CPUの環境で行います。利用者にはGo・GCC・Python・Node.jsのインストールは不要です。WindowsではWebView2 Runtimeが必要です。MacではOSのWKWebViewを使います。
 
 リポジトリ直下で依存を取得します。
 
@@ -12,7 +12,7 @@ Go 1.24以降と、Fyneのデスクトップ描画に必要なCコンパイラ�
 go mod tidy
 ```
 
-パッケージ化時に `tool-dependencies.json` の固定版adb・go-ios・DLLを取得し、アーカイブのSHA-256を検証してから `bin/mac` または `bin/win` に配置し、アプリアイコンとともに埋め込みます。`templates`・Web用CSS/JS・Pythonパッケージは含めません。最新版の検索は通常ビルドでは行いません。
+パッケージ化時に `tool-dependencies.json` の固定版adb・go-ios・DLLを取得し、アーカイブのSHA-256を検証してから `bin/mac` または `bin/win` に配置し、アプリアイコンとともに埋め込みます。`frontend`のTypeScriptをコンパイルし、HTML・CSS・JavaScriptと案内を実行ファイルへ埋め込みます。Pythonパッケージは含めません。最新版の検索は通常ビルドでは行いません。
 
 ## 同梱ツールの更新
 
@@ -34,7 +34,7 @@ go run ./cmd/tooldeps sync -platform all -offline
 go run ./cmd/package -offline-tools
 ```
 
-`-offline-tools` はツール取得のみをオフラインにします。Goモジュールとビルド環境も事前に用意してください。
+`-offline-tools` はツール取得のみをオフラインにします。Goモジュール、npmキャッシュ、ビルド環境も事前に用意してください。
 
 ## Mac
 
@@ -48,10 +48,12 @@ go run ./cmd/package
 
 ```sh
 go run ./cmd/package -version v1.0.0
-ditto -c -k --keepParent dist/OmniShot.app OmniShot-mac.zip
+go run ./cmd/dmg -output dist/OmniShot-v1.0.0-mac-arm64.dmg
 ```
 
-Appleの署名・公証はこの手順に含まれません。
+[DMG配布仕様](../spec/mac-distribution.md)に従い、署名済みのアプリから読み取り専用DMGを生成します。Intel版のファイル名は `mac-x64` としてください。DMGは680×440ポイントの専用レイアウトで開きます。左のOmniShot.appを中央の矢印に沿って右のApplicationsへドラッグします。背景に日本語の案内を表示し、128ポイントのアイコンと13ポイントのラベルを使用します。背景はRetina用に2倍の解像度で生成します。DMG内のOmniShotとマウントしたディスクには、元の絵柄の四隅を透過した角丸アイコンを使用します。生成元のアプリを変更せず、配布用コピーのアイコンを変更してアドホック署名・厳密な検証を行います。コピー後にDMGを取り出し、アプリケーションフォルダから起動します。
+
+アプリ全体にアドホック署名を付け、厳密な署名検証が成功した場合だけ生成を成功とします。これはApple Developer証明書による署名・公証ではなく、ダウンロード後の初回起動許可を保証しません。[署名不整合の修正仕様](../spec/bugs/LOCAL-051_Mac配布アプリの署名検証が失敗する.md)を参照してください。
 
 ## Windows x64
 
@@ -65,15 +67,27 @@ go run ./cmd/package -version v1.0.0
 
 `dist/OmniShot.exe` が生成されます。GUI用としてリンクし、アプリと子ツールのコンソールを非表示にします。ウィンドウには既存のアイコンを表示しますが、exeファイル自体のアイコンリソースはまだ付与していません。
 
-両OSとも `dist/tool-dependencies.json` を生成します。配布・保管時はアプリとこの記録をセットにしてください。MacのZIP作成コマンドはアプリのみを格納するため、記録は別添します。CIでは記録も成果物に添付します。
+両OSとも `dist/tool-dependencies.json` を生成します。配布・保管時はアプリとこの記録をセットにしてください。MacのDMGにはアプリ・Applicationsリンクと、非表示の背景・Finder表示設定が入り、ツールの記録は別添します。CIでは記録も成果物に添付します。
 
-## 今回のビルド確認（2026-12-15）
+## 移行前のFyne版のビルド確認（2026-12-15）
 
 macOS arm64で `go vet ./...`、`go test ./...`、`go run ./cmd/package -offline-tools` が成功しました。生成物は `dist/OmniShot.app` です。リンク時に `ignoring duplicate libraries: '-lobjc'` の警告が出ますが、ビルドは成功しています。
 
 画面は940×600と1280×860のソフトウェア描画で確認済みです。USB接続のiPhoneではGo撮影処理の手動・動的自動撮影を確認済みですが、実ウィンドウ上のホバー・ドラッグ操作、Android実機、Windows x64・Intel Macの実動作は未確認です。
 
 同日の[3環境CI](https://github.com/yuki-untitled/omnishot/actions/runs/49491448589)では、Mac arm64・Intel、Windows x64の全環境で静的検査・テスト・パッケージ生成が成功しました。実動作の確認状況は上記と区別します。
+
+## DMGの確認（2026-12-17）
+
+公開済みv2.0.0 Apple Silicon版にアドホック署名を付け直したアプリから、`cmd/dmg` で `dist/OmniShot-v2.0.0-mac-arm64.dmg` を生成しました。DMGの整合性検証、読み取り専用マウント、Applicationsリンクの参照先、マウント内と別フォルダへのコピー後の厳密な署名検証、実行ファイルのSHA-256一致を確認しました。署名不正とアプリ欠落では生成が失敗しました。`go vet ./cmd/package ./cmd/dmg` も成功しました。
+
+専用レイアウトへの変更後もDMG生成・マウント内およびコピー後の署名検証・実行ファイルのSHA-256一致を確認しました。配布物からFinder設定を読み出し、680×440のウィンドウ、128ポイントのアイコン、13ポイントのラベル、左(180, 226)・右(500, 226)の配置、画像背景、通常表示が2項目であることを確認しました。背景は1360×824ピクセル・144dpiのTIFFで、文字と矢印の画像を目視確認しました。Finder上の最終表示は未確認です。
+
+レイアウトは固定版のGoライブラリ `github.com/leaanthony/dmg` によって保存し、ビルド時のFinder操作やAppleScriptを要求しません。日本語の背景描画にはビルドするMacのヒラギノ角ゴシックW3を使用します。フォントファイルは配布物に含めません。
+
+角丸アイコンへの変更後にDMGを再生成し、四隅の透過と絵柄を画像で確認しました。DMG内のアプリアイコンとボリュームアイコンは同一です。配布用アプリと生成元アプリの厳密な署名検証が成功し、両方の実行ファイルから署名を除いたSHA-256が一致しました。`go vet ./cmd/dmg` も成功しました。
+
+Finder上のドラッグ操作とIntel版のDMG生成は未確認です。既存アプリを使ったパッケージ検証であり、起動・撮影の再確認ではありません。このDMGへの変更はGitHubに未公開です。既知のmacOS最低バージョンの制約は[起動問題の調査](../spec/bugs/LOCAL-051_Mac配布アプリの署名検証が失敗する.md#追加の調査事項)を参照してください。
 
 ## 配布前の確認
 
@@ -87,8 +101,8 @@ macOS arm64で `go vet ./...`、`go test ./...`、`go run ./cmd/package -offline
 
 1. 未確認のOS・実機の組み合わせを確認し、`docs/releases/vX.Y.Z.md` に変更点と未確認項目を記載します。
 2. リリース対象のコミットに `vX.Y.Z` タグを付けてPushします。
-3. [.github/workflows/release.yml](../../.github/workflows/release.yml) がGoアプリをビルドし、タグと同じ版を埋め込みます。Mac arm64・IntelのZIP、Windows x64のexe、各ビルドの同梱ツール記録をGitHub Releasesの下書きに添付します。
-4. 下書きから配布物をダウンロードして起動・撮影・画像整理・終了を確認し、内容を確認して公開します。署名・公証は自動実行しません。
+3. [.github/workflows/release.yml](../../.github/workflows/release.yml) がGoアプリをビルドし、タグと同じ版を埋め込みます。Mac arm64・IntelのDMG、Windows x64のexe、各ビルドの同梱ツール記録をGitHub Releasesの下書きに添付します。
+4. 下書きから配布物をダウンロードして起動・撮影・画像整理・終了を確認し、内容を確認して公開します。Apple Developer証明書による署名・公証は自動実行しません。
 
 手動ビルドは `dev` とし、リリース作成・公開・タグ作成は行いません。
 
@@ -99,3 +113,11 @@ macOS arm64で `go vet ./...`、`go test ./...`、`go run ./cmd/package -offline
 go-iosの識別情報はMacでは `~/Library/Application Support/OmniShot`、Windowsでは `%APPDATA%\OmniShot` に保存し、終了時に削除しません。
 
 版を指定しない開発ビルドは `dev` とし、更新確認を行いません。`-version vX.Y.Z` を指定したビルドではGitHub Releasesの新しい版を通知します。公開先は従来と同じGitHub Releasesです。
+
+## TypeScript UIへの切替（2026-12-17）
+
+`cmd/package`は`frontend`で`npm ci`と`npm run build`を行い、`production`タグ付きでGo実行ファイルを生成します。開発方法は[開発手順](development.md)を参照してください。旧Fyne版の実機・描画確認は新UIの確認結果には含めません。
+
+macOS 27.3・Apple Siliconで新UIの`dist/OmniShot.app`と`dist/OmniShot-webui-preview-mac-arm64.dmg`を生成しました。アプリの署名検証、実行ファイルの起動継続、終了シグナル後の本体・専用WebKit・一時フォルダの消滅、DMGの整合性・読み取り専用マウント・Applicationsリンク・コピー後の署名を確認しました。Macのリンク不足は`UniformTypeIdentifiers`を追加して修正しました。
+
+実ウィンドウの見た目と操作、赤い閉じるボタンは未確認です。USB実機テストは初回の端末検出0台で失敗し、iPhone接続後の再実行で手動撮影・動的自動撮影・停止が成功しました。DMGからコピーしたアプリの実行継続と終了シグナル後のadb・go-iosトンネルの消滅も確認しました。起動時のmacOSサンドボックス拡張警告について、画面・保存操作への影響確認を残します。待機時メモリの参考測定と残りの受入確認は[Web UI移行仕様](../spec/web-ui-migration.md#実装と確認の状態2026-12-17)に記録しています。新しいDMGは開発版の検証用で、リリース・公開していません。

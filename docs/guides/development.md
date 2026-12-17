@@ -1,13 +1,14 @@
 # OmniShotの開発
 
-[移行仕様](../spec/go-native-migration.md) に従い、Go＋FyneでGUIと処理を実装します。Python実装と旧Web画面は撤去し、Goアプリのみを保守します。
+[UI移行仕様](../spec/web-ui-migration.md)に従い、Goで撮影とUSB処理、Wails＋TypeScriptで画面を実装します。Python実行環境は使用しません。
 
 ## 構成
 
 | 場所 | 役割 |
 | --- | --- |
 | `cmd/omnishot` | 起動・終了、一時領域の管理 |
-| `internal/ui` | メイン画面、ギャラリー、プレビュー、接続確認、使い方 |
+| `internal/desktop` | Wails起動、Goとの橋渡し、終了と縮小画像 |
+| `frontend/src`、`frontend/help` | TypeScript画面、配色、アイコン、使い方 |
 | `internal/capture` | 自動／手動撮影、画像比較、撮影判定 |
 | `internal/device` | USB端末検出、adb・go-iosの実行、画面受信 |
 | `internal/library` | PNG・撮影情報、セッション、順序、ZIP |
@@ -20,23 +21,26 @@
 
 ## 起動
 
-対象はMacとWindowsです。GoとCコンパイラの準備は [ビルド手順](build.md#準備) を参照してください。
+対象はMacとWindowsです。Go・Node.jsとCコンパイラの準備は [ビルド手順](build.md#準備) を参照してください。
 
 ```sh
 go mod tidy
 go run ./cmd/tooldeps sync
-go run ./cmd/omnishot
+npm --prefix frontend ci
+npm --prefix frontend run build
+go run -tags production ./cmd/omnishot
 ```
 
-Fyneのウィンドウを開きます。画面用のHTTPサーバーやWebViewは起動しません。iOS自動撮影時だけgo-iosの画面ストリーム（localhost:3333）を使用します。他のプロセスが3333番ポートを使用中の場合はエラーを表示します。
+Wailsの専用ウィンドウを開き、同梱した画面をOSのWebViewで表示します。外部ブラウザを開く必要はありません。iOS自動撮影時だけgo-iosの画面ストリーム（localhost:3333）を使用します。他のプロセスが3333番ポートを使用中の場合はエラーを表示します。
 
-`go run ./cmd/omnishot` は配置済みの `bin` を埋め込みます。版を更新した後は `sync` を実行してください。配布用の `cmd/package` は固定版の準備を自動実行します。更新コマンドとオフライン利用は[ビルド手順](build.md#同梱ツールの更新)を参照してください。
+`go run -tags production ./cmd/omnishot` は配置済みの `bin` を埋め込みます。版を更新した後は `sync` を実行してください。配布用の `cmd/package` は固定版の準備を自動実行します。更新コマンドとオフライン利用は[ビルド手順](build.md#同梱ツールの更新)を参照してください。
 
 ## 確認
 
 ```sh
 gofmt -l assets cmd internal tools*.go
-go vet ./...
+npm --prefix frontend run typecheck
+go vet -tags production ./cmd/omnishot ./internal/desktop
 ```
 
 撮影判定を変更した場合は、端末を使わない画像列の回帰確認を実行できます。
@@ -47,15 +51,7 @@ go test ./internal/capture
 
 比較基準・静止回数・重複フレーム・撮影直後の変化・画像サイズ変更・モード切替・再接続時の判定状態・撮影中の設定反映・静的モードの待機と停止を確認します。USB通信やGUIの動作確認は別途必要です。
 
-画面を変更した場合は、端末や実ウィンドウを使わない表示確認を実行できます。
-
-```sh
-go test ./internal/ui -run TestGalleryStatesAndLayout
-# 任意の出力先へ描画画像も保存する場合
-OMNISHOT_UI_SNAPSHOTS=/tmp/omnishot-ui go test ./internal/ui -run TestGalleryStatesAndLayout -count=1
-```
-
-940×600と1280×860の配置、一覧の描画、選択・絞り込み・空状態、一括操作の有効無効を確認します。描画画像はFyneのソフトウェア描画であり、OS上の実ウィンドウの操作確認とは区別します。
+画面変更の型チェックは`npm --prefix frontend run typecheck`で行います。実ウィンドウの配置・キーボード操作・ドラッグ・USB撮影・終了確認は別途実施し、型チェックと区別します。
 
 USB実機を使う撮影経路の確認は、端末を1台だけ接続して明示的に実行します。
 

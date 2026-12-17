@@ -2,8 +2,12 @@
 package capture
 
 import (
+	"bytes"
+	"fmt"
 	"image"
 	"image/color"
+	"image/draw"
+	"math/rand"
 	"testing"
 )
 
@@ -67,5 +71,94 @@ func TestComparisonResizeClearsStaticHistory(t *testing.T) {
 	c.changed(solid(12, 8, 255), true)
 	if changed, comparable := c.changed(solid(12, 8, 255), true); changed || !comparable {
 		t.Fatal("old score survived rotation")
+	}
+}
+
+// 仕様: docs/spec/screenshot-capture.md#比較処理の性能と互換性
+// Hiding the concrete type forces the original area-weighted conversion.
+type genericComparisonImage struct{ image.Image }
+
+func TestComparisonImageMatchesGeneric(t *testing.T) {
+	rng := rand.New(rand.NewSource(12345))
+	for _, size := range []image.Point{{2, 2}, {4, 6}, {16, 8}, {31, 17}, {32, 18}, {1, 1}, {1, 6}, {8, 1}, {720, 1612}, {1612, 720}} {
+		for _, transparent := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%dx%d/transparent=%t", size.X, size.Y, transparent), func(t *testing.T) {
+				// A subimage exercises nonzero origin, an offset Pix slice, and padded stride.
+				parent := image.NewNRGBA(image.Rect(-5, -7, size.X+8, size.Y+9))
+				rng.Read(parent.Pix)
+				if !transparent {
+					for i := 3; i < len(parent.Pix); i += 4 {
+						parent.Pix[i] = 255
+					}
+				}
+				img := parent.SubImage(image.Rect(-2, -3, size.X-2, size.Y-3)).(*image.NRGBA)
+				if got, want := comparisonImage(img), comparisonImage(genericComparisonImage{img}); !bytes.Equal(got, want) {
+					t.Fatal("comparison pixels differ from original conversion")
+				}
+			})
+		}
+	}
+	// The iOS-like JPEG image type and other image types keep the generic path.
+	rect := image.Rect(3, 5, 19, 17)
+	n := image.NewNRGBA(rect)
+	rng.Read(n.Pix)
+	rgba := image.NewRGBA(rect)
+	draw.Draw(rgba, rect, n, rect.Min, draw.Src)
+	gray := image.NewGray(rect)
+	rng.Read(gray.Pix)
+	ycbcr := image.NewYCbCr(rect, image.YCbCrSubsampleRatio420)
+	rng.Read(ycbcr.Y)
+	rng.Read(ycbcr.Cb)
+	rng.Read(ycbcr.Cr)
+	for _, img := range []image.Image{rgba, gray, ycbcr} {
+		if got, want := comparisonImage(img), comparisonImage(genericComparisonImage{img}); !bytes.Equal(got, want) {
+			t.Fatalf("%T comparison differs", img)
+		}
+	}
+}
+
+// 仕様: docs/spec/screenshot-capture.md#比較処理の性能と互換性
+func BenchmarkComparisonImage(b *testing.B) {
+	for _, noise := range []bool{false, true} {
+		img := image.NewNRGBA(image.Rect(0, 0, 720, 1612))
+		rng := rand.New(rand.NewSource(12345))
+		rng.Read(img.Pix)
+		for y := 0; y < 1612; y++ {
+			for x := 0; x < 720; x++ {
+				i := y*img.Stride + x*4
+				if !noise {
+					for c := 0; c < 3; c++ {
+						img.Pix[i+c] = byte((x/36 + y/80 + c*3) % 8 * 30)
+					}
+				}
+				img.Pix[i+3] = 255
+			}
+		}
+		for _, generic := range []bool{false, true} {
+			var input image.Image = img
+			if generic {
+				input = genericComparisonImage{img}
+			}
+			b.Run(fmt.Sprintf("noise=%t/generic=%t", noise, generic), func(b *testing.B) {
+				b.ReportAllocs()
+				for i := 0; i < b.N; i++ {
+					comparisonImage(input)
+				}
+			})
+		}
+	}
+}
+
+// 仕様: docs/spec/screenshot-capture.md#取得画像の受け渡しと保存後の比較
+func TestRebaseComparedMatchesSavedFrame(t *testing.T) {
+	var reused, original comparison
+	for _, img := range []image.Image{solid(8, 8, 0), solid(8, 8, 1), solid(8, 8, 255), solid(12, 8, 100)} {
+		reused.changed(img, true)
+		original.changed(img, true)
+		reused.rebaseCompared()
+		original.baseline(img)
+		if !bytes.Equal(reused.pixels, original.pixels) || reused.size != original.size || len(reused.history) != 0 {
+			t.Fatal("saved comparison baseline changed")
+		}
 	}
 }

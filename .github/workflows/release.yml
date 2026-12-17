@@ -22,6 +22,12 @@ jobs:
     runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@v7
+      # 仕様: docs/spec/web-ui-migration.md（画面をビルド時に同梱する）
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
       # 仕様: docs/spec/go-native-migration.md#制約関連機能（実行環境の事前導入に依存しない）
       - uses: actions/setup-go@v7
         with:
@@ -48,11 +54,12 @@ jobs:
           OMNISHOT_VERSION: ${{ github.ref_name }}
         shell: bash
         run: go run ./cmd/package -version "$OMNISHOT_VERSION"
-      - name: Archive Mac application
+      # 仕様: docs/spec/mac-distribution.md#受入基準
+      - name: Create Mac disk image
         if: runner.os == 'macOS'
         env:
           OMNISHOT_VERSION: ${{ github.ref_name }}
-        run: ditto -c -k --keepParent dist/OmniShot.app "OmniShot-${OMNISHOT_VERSION}-${{ matrix.label }}.zip"
+        run: go run ./cmd/dmg -output "OmniShot-${OMNISHOT_VERSION}-${{ matrix.label }}.dmg"
       - name: Name Windows application
         if: runner.os == 'Windows'
         env:
@@ -68,7 +75,7 @@ jobs:
         with:
           name: ${{ matrix.label }}
           path: |
-            OmniShot-*.zip
+            OmniShot-*.dmg
             OmniShot-*.exe
             OmniShot-*-tools.json
           if-no-files-found: error

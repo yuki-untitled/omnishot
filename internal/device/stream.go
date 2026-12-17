@@ -3,6 +3,7 @@ package device
 
 import (
 	"bytes"
+	"compress/gzip"
 	"context"
 	"encoding/binary"
 	"encoding/json"
@@ -25,13 +26,17 @@ type Frame struct {
 	Image    image.Image
 	Sequence uint64
 	At       time.Time
+	// 仕様: docs/spec/capture-performance.md（利用可能時刻。AtはAndroidでは要求開始時刻）
+	ReceivedAt time.Time
 }
 type Stream struct {
-	mu     sync.RWMutex
-	frame  Frame
-	err    error
-	cancel context.CancelFunc
-	done   chan struct{}
+	mu       sync.RWMutex
+	frame    Frame
+	err      error
+	cancel   context.CancelFunc
+	done     chan struct{}
+	updated  chan struct{}
+	rejected uint64
 }
 
 func (s *Stream) Latest() (Frame, error) { s.mu.RLock(); defer s.mu.RUnlock(); return s.frame, s.err }
@@ -39,11 +44,53 @@ func (s *Stream) publish(img image.Image, at time.Time) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if at.After(s.frame.At) {
-		s.frame = Frame{img, s.frame.Sequence + 1, at}
+		s.frame = Frame{Image: img, Sequence: s.frame.Sequence + 1, At: at, ReceivedAt: time.Now()}
+		s.notifyLocked()
+	} else {
+		s.rejected++
 	}
 }
-func (s *Stream) fail(err error) { s.mu.Lock(); defer s.mu.Unlock(); s.err = err }
-func (s *Stream) Close()         { s.cancel(); <-s.done }
+
+// 仕様: docs/spec/screenshot-capture.md#取得画像の受け渡しと保存後の比較
+func (s *Stream) notifyLocked() {
+	if s.updated != nil {
+		close(s.updated)
+		s.updated = nil
+	}
+}
+func (s *Stream) fail(err error) { s.mu.Lock(); defer s.mu.Unlock(); s.err = err; s.notifyLocked() }
+
+// 仕様: docs/spec/screenshot-capture.md#取得画像の受け渡しと保存後の比較
+// Subscribe and check under one lock so a publication cannot be missed.
+// No image queue or additional receiver goroutine is retained.
+func (s *Stream) WaitLatest(ctx context.Context, after uint64) (Frame, error) {
+	for {
+		if err := ctx.Err(); err != nil {
+			return Frame{}, err
+		}
+		s.mu.Lock()
+		if s.err != nil || s.frame.Sequence != after {
+			frame, err := s.frame, s.err
+			s.mu.Unlock()
+			return frame, err
+		}
+		if s.updated == nil {
+			s.updated = make(chan struct{})
+		}
+		updated := s.updated
+		s.mu.Unlock()
+		select {
+		case <-ctx.Done():
+			return Frame{}, ctx.Err()
+		case <-updated:
+		}
+	}
+}
+
+// 仕様: docs/spec/capture-performance.md#改善段階2〜4の計測
+func (s *Stream) RejectedFrames() uint64 { s.mu.RLock(); defer s.mu.RUnlock(); return s.rejected }
+
+func (s *Stream) Close() { s.cancel(); <-s.done }
 func decode(b []byte) (image.Image, error) {
 	img, _, err := image.Decode(bytes.NewReader(b))
 	return img, err
@@ -100,10 +147,69 @@ func (m *Manager) OpenStream(ctx context.Context, d Device) (*Stream, error) {
 	return nil, fmt.Errorf("iOS接続に失敗しました")
 }
 func (m *Manager) androidStream(ctx context.Context, s *Stream, d Device) {
+	// 仕様: docs/spec/android-compressed-capture.md#通常撮影への適用
+	m.runAndroidStream(ctx, s, d, 2, androidDefaultCaptureMode, m.ADB)
+}
+
+// 仕様: docs/spec/capture-performance.md#androidの並列取得の比較
+func (m *Manager) androidStreamWorkers(ctx context.Context, s *Stream, d Device, workers int) {
+	m.runAndroidStream(ctx, s, d, workers, androidRaw, m.ADB)
+}
+
+// 仕様: docs/spec/android-compressed-capture.md#採用前の受入確認（同じ取得処理で対照計測）
+func (m *Manager) OpenAndroidStreamForMeasurement(ctx context.Context, d Device, compressed bool) (*Stream, error) {
+	if d.OS != "Android" {
+		return nil, fmt.Errorf("Androidの計測専用です")
+	}
+	ctx, cancel := context.WithCancel(ctx)
+	s := &Stream{cancel: cancel, done: make(chan struct{})}
+	mode := androidRaw
+	if compressed {
+		mode = androidGzip
+	}
+	go func() { defer close(s.done); m.runAndroidStream(ctx, s, d, 2, mode, m.ADB) }()
+	return s, nil
+}
+
+type androidCaptureMode int32
+
+const (
+	androidGzip androidCaptureMode = iota
+	androidRaw
+	androidPNG
+	// 仕様: docs/spec/android-compressed-capture.md#通常撮影への適用
+	androidDefaultCaptureMode = androidGzip
+)
+
+// 仕様: docs/spec/android-compressed-capture.md（最大40,000,000画素と16バイトのヘッダー）
+func compressedRawImage(data []byte) (image.Image, error) {
+	return compressedRawImageLimit(data, 160_000_016)
+}
+
+// 仕様: docs/spec/android-compressed-capture.md（展開量の上限）
+func compressedRawImageLimit(data []byte, limit int64) (image.Image, error) {
+	r, err := gzip.NewReader(bytes.NewReader(data))
+	if err != nil {
+		return nil, err
+	}
+	defer r.Close()
+	data, err = io.ReadAll(io.LimitReader(r, limit+1))
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(data)) > limit {
+		return nil, fmt.Errorf("展開した画面データが大きすぎます")
+	}
+	return rawImage(data)
+}
+
+// 仕様: docs/spec/android-compressed-capture.md（切替は前進だけ。古い失敗で方式を戻さない）
+func (m *Manager) runAndroidStream(ctx context.Context, s *Stream, d Device, workers int, initial androidCaptureMode,
+	request func(context.Context, time.Duration, ...string) ([]byte, string, error)) {
 	var wg sync.WaitGroup
-	var warned atomic.Bool
-	var fallback atomic.Bool
-	for worker := 0; worker < 2; worker++ {
+	var mode atomic.Int32
+	mode.Store(int32(initial))
+	for worker := 0; worker < workers; worker++ {
 		wg.Add(1)
 		go func(worker int) {
 			defer wg.Done()
@@ -113,28 +219,38 @@ func (m *Manager) androidStream(ctx context.Context, s *Stream, d Device) {
 			for ctx.Err() == nil {
 				at := time.Now()
 				args := []string{"-s", d.ID, "exec-out", "screencap"}
-				usePNG := fallback.Load()
-				if usePNG {
+				current := androidCaptureMode(mode.Load())
+				if current == androidPNG {
 					args = append(args, "-p")
+				} else if current == androidGzip {
+					args = []string{"-s", d.ID, "exec-out", "sh", "-c", "screencap | gzip -1"}
 				}
-				b, se, err := m.ADB(ctx, 10*time.Second, args...)
+				b, se, err := request(ctx, 10*time.Second, args...)
 				if ctx.Err() != nil {
 					return
 				}
-				if err != nil {
+				if err != nil && current != androidGzip {
 					s.fail(fmt.Errorf("Android接続が切れました: %s %w", se, err))
 					return
 				}
 				var img image.Image
-				if usePNG {
-					img, err = decode(b)
-				} else {
-					img, err = rawImage(b)
+				if err == nil {
+					switch current {
+					case androidGzip:
+						img, err = compressedRawImage(b)
+					case androidRaw:
+						img, err = rawImage(b)
+					case androidPNG:
+						img, err = decode(b)
+					}
 				}
-				if err != nil && !usePNG {
-					fallback.Store(true)
-					if !warned.Swap(true) {
-						m.Log("この端末ではPNG方式で画面を取得します")
+				if err != nil && current != androidPNG {
+					if mode.CompareAndSwap(int32(current), int32(current+1)) && m.Log != nil {
+						if current == androidGzip {
+							m.Log("この端末では無圧縮方式で画面を取得します")
+						} else {
+							m.Log("この端末ではPNG方式で画面を取得します")
+						}
 					}
 					continue
 				}

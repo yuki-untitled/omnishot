@@ -1,6 +1,6 @@
 # 接続確認と準備の手順 — 端末の準備ができているかを自動で判定し、手順は使い方ページで案内する
 
-> 現行OmniShotはGo＋Fyneのみで提供する。[移行仕様](go-native-migration.md#go版の画面条件) の画面条件・保存領域を優先する。以下の機能要件は維持し、旧Web版固有の表示・通信方式は現行アプリには適用しない。
+> 2026-12-17のUI移行後はGo＋Wails＋TypeScriptを使用する。[Web UI移行仕様](web-ui-migration.md)の画面条件と[Go移行仕様](go-native-migration.md)の保存領域を優先し、以下の機能要件を維持する。Python版固有の通信方式は適用しない。
 
 ## Issue
 #LOCAL-038、#LOCAL-039
