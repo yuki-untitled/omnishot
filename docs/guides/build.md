@@ -99,6 +99,14 @@ Finder上のドラッグ操作とIntel版のDMG生成は未確認です。既存
 
 ## リリース手順
 
+### v2.1.0の確認記録（2026-12-17）
+
+[リリースCI](https://github.com/yuki-untitled/omnishot/actions/runs/50005385457)はMac arm64・Intel・Windows x64の検査、テスト、配布物生成に成功した。GitHubの下書きから取得したApple Silicon版DMGの整合性、Applicationsリンク、コピー後の厳密な署名、版2.1.0、arm64形式を確認した。実行ファイルの最低OSはmacOS 26.0。macOS 27.3で起動が継続し、終了シグナル後は終了コード0だった。実画面の操作、赤い閉じるボタン、Intel・Windowsの実動作は未確認。
+
+公開直前の`TestLiveUSB`（手動・連続取得・動的撮影と停止の選択実行）は接続端末0台により開始条件で失敗した。過去の開発版の実機結果と区別する。scrcpyの縮小判定方式は製品へ採用していない。
+
+### 実行順序
+
 1. 未確認のOS・実機の組み合わせを確認し、`docs/releases/vX.Y.Z.md` に変更点と未確認項目を記載します。
 2. リリース対象のコミットに `vX.Y.Z` タグを付けてPushします。
 3. [.github/workflows/release.yml](../../.github/workflows/release.yml) がGoアプリをビルドし、タグと同じ版を埋め込みます。Mac arm64・IntelのDMG、Windows x64のexe、各ビルドの同梱ツール記録をGitHub Releasesの下書きに添付します。
