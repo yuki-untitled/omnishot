@@ -32,11 +32,7 @@ export const shell = `
           <!-- 仕様: docs/spec/web-ui-migration.md#画面と操作（状態と撮影操作をこの順で右寄せ） -->
           <div class="shutter-actions"><span id="status" role="status" class="status"><span id="status-text">準備中…</span></span>${button('manual', '手動撮影', 'camera', 'info')}${button('start', '自動撮影', 'play', 'primary')}${button('stop', '停止', 'stop', 'danger-outline')}</div>
         </div>
-        <!-- 仕様: docs/spec/web-ui-migration.md#撮影の進捗と完了 -->
-        <div class="capture-feedback" role="group" aria-label="撮影の進捗と完了">
-          <span id="capture-progress">停止中</span>
-          <span id="capture-result" role="status" aria-live="polite" aria-atomic="true">撮影完了の履歴はありません</span>
-        </div>
+        <!-- 仕様: docs/spec/web-ui-migration.md#撮影の進捗と完了（詳細と完了はログで確認する） -->
         <p id="capture-hint" class="control-hint">端末の接続を確認しています。</p>
       </section>
       <div id="error" class="error" role="alert" hidden><span></span>${button('dismiss-error', '閉じる', 'close', 'icon-only')}</div>

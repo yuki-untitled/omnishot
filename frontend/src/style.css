@@ -258,29 +258,6 @@ input::-webkit-inner-spin-button{
   line-height:1.5;
   color:var(--muted)}
 
-/* 仕様: docs/spec/web-ui-migration.md#撮影の進捗と完了 */
-.capture-feedback{
-  display:flex;
-  gap:16px;
-  margin-top:8px;
-  min-height:18px;
-  font-size:12px;
-  line-height:1.5;
-  color:var(--muted);
-  font-variant-numeric:tabular-nums}
-.capture-feedback>span{
-  min-width:0;
-  overflow:hidden;
-  white-space:nowrap;
-  text-overflow:ellipsis}
-#capture-progress{
-  flex:0 1 240px}
-#capture-result{
-  flex:1;
-  text-align:right}
-#capture-result.completed{
-  color:var(--accent)}
-
 .library-bar{
   display:flex;
   align-items:center;

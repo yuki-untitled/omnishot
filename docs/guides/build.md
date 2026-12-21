@@ -108,6 +108,10 @@ Finder上のドラッグ操作とIntel版のDMG生成は未確認です。既存
 
 ## リリース手順
 
+### v2.2.2の確認記録（2026-12-21）
+
+撮影の詳細・完了の重複表示の削除と、Windowsのadb／go-iosの固定保存先への変更を対象とする。[リリースノート](../releases/v2.2.2.md)に変更点と未確認項目を記載した。macOSで`go test ./...`、`go vet -tags production ./...`、TypeScriptの型チェックとビルドが成功した。Windowsのファイアウォールの再表示解消と配布物でのUSB撮影は未確認。
+
 ### v2.2.1の確認記録（2026-12-21）
 
 撮影の判定状態と直近の保存成功の分離表示、Windows用アイコンの角丸化を対象とする。[リリースノート](../releases/v2.2.1.md)に変更点と未確認項目を記載した。Windowsのadb／go-iosのネットワークアクセス許可の問題は未修正。[リリースCI](https://github.com/yuki-untitled/omnishot/actions/runs/50739945173)は3環境の検査・テスト・配布物生成に成功した。下書きから取得した両DMGの整合性、Applicationsリンク、コピー後の厳密な署名、版2.2.1とCPU形式を確認した。実行ファイルの最低OSはApple Silicon版がmacOS 26.0、Intel版が15.0。Windows ZIPの整合性、x64アプリ・起動案内・同梱ツール記録の格納と添付記録との一致を確認した。Apple Silicon版は5秒間の起動継続と終了シグナル後の終了コード0を確認した。実画面の操作・USB撮影、Intel Mac・Windowsの実動作は未確認。
@@ -133,7 +137,7 @@ WindowsのインストーラーとポータブルZIP、画像削除の修正、A
 
 ## 保存場所と版
 
-画像・表示名・撮影情報・展開したツールは起動ごとの一時領域に置き、正常終了時に削除します。書き出したPNG／ZIPは残ります。強制終了やクラッシュ時の一時領域の削除は保証しません。
+画像・表示名・撮影情報は起動ごとの一時領域に置き、正常終了時に削除します。Macの展開したツールも同じ扱いです。Windowsの接続ツールは`%LOCALAPPDATA%\OmniShot\tools`に保持し、同じ同梱内容の再起動で実行パスを変えません。両OSとも終了時に接続プロセスは停止します。書き出したPNG／ZIPは残ります。強制終了やクラッシュ時の一時領域の削除は保証しません。
 
 go-iosの識別情報はMacでは `~/Library/Application Support/OmniShot`、Windowsでは `%APPDATA%\OmniShot` に保存し、終了時に削除しません。
 
