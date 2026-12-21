@@ -112,6 +112,8 @@ Finder上のドラッグ操作とIntel版のDMG生成は未確認です。既存
 
 撮影・画像整理の常設説明と余白の削除、選択枚数とZIP保存対象の明示、操作時に処理案内行が増減する問題の修正を対象とする。[リリースノート](../releases/v2.2.3.md)に変更点と未確認項目を記載した。macOSで`go test ./...`、`go vet -tags production ./...`、TypeScriptの型チェックが成功した。実ウィンドウでの高さの比較・読み上げ、配布物でのUSB撮影とWindows・Intel Macの実動作は未確認。
 
+[リリースCI](https://github.com/yuki-untitled/omnishot/actions/runs/50754765838)は3環境の検査・テスト・配布物生成に成功した。下書きから取得した両DMGの整合性、Applicationsリンク、コピー後の厳密な署名、版2.2.3とCPU形式を確認した。実行ファイルの最低OSはApple Silicon版がmacOS 26.0、Intel版が15.0。Windows ZIPの整合性、x64アプリ・起動案内・同梱ツール記録の格納と添付記録との一致を確認した。確認用アプリが起動中のため、配布版の起動・終了試験は実施していない。
+
 ### v2.2.2の確認記録（2026-12-21）
 
 撮影の詳細・完了の重複表示の削除と、Windowsのadb／go-iosの固定保存先への変更を対象とする。[リリースノート](../releases/v2.2.2.md)に変更点と未確認項目を記載した。macOSで`go test ./...`、`go vet -tags production ./...`、TypeScriptの型チェックとビルドが成功した。Windowsのファイアウォールの再表示解消と配布物でのUSB撮影は未確認。
