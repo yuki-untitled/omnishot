@@ -32,18 +32,18 @@ export const shell = `
           <!-- 仕様: docs/spec/web-ui-migration.md#画面と操作（状態と撮影操作をこの順で右寄せ） -->
           <div class="shutter-actions"><span id="status" role="status" class="status"><span id="status-text">準備中…</span></span>${button('manual', '手動撮影', 'camera', 'info')}${button('start', '自動撮影', 'play', 'primary')}${button('stop', '停止', 'stop', 'danger-outline')}</div>
         </div>
-        <!-- 仕様: docs/spec/web-ui-migration.md#撮影の進捗と完了（詳細と完了はログで確認する） -->
+        <!-- 仕様: docs/spec/web-ui-migration.md#画面と操作（操作を妨げる理由がある場合だけ案内する） -->
         <p id="capture-hint" class="control-hint">端末の接続を確認しています。</p>
       </section>
       <div id="error" class="error" role="alert" hidden><span></span>${button('dismiss-error', '閉じる', 'close', 'icon-only')}</div>
       <!-- 仕様: docs/spec/web-ui-migration.md#画面と操作（操作パネル、ログ、ギャラリーの順） -->
       <details class="console" id="console"><summary>${icon('log')}<span>ログ</span><span id="log-last"></span></summary><pre id="logs" tabindex="0" aria-label="撮影ログ"></pre></details>
       <section class="library-bar" aria-label="画像の整理">
-        <div class="library-heading"><h2>ギャラリー</h2><span id="count">0枚</span></div>
-        <div class="selection-actions">${button('select-all', '全選択', 'check')}${button('clear', '選択解除', 'close', 'quiet')}${button('export', 'ZIP保存', 'download', 'info')}${button('delete', '削除', 'trash', 'danger-quiet')}</div>
+        <!-- 仕様: docs/spec/web-ui-migration.md#画面と操作（選択枚数と保存対象を操作バーに表示する） -->
+        <div class="library-heading"><h2>ギャラリー</h2><span id="count" role="status" aria-atomic="true">0枚</span></div>
+        <div class="selection-actions">${button('select-all', '全選択', 'check')}${button('clear', '選択解除', 'close', 'quiet')}${button('export', '選択画像をZIP保存', 'download', 'info')}${button('delete', '削除', 'trash', 'danger-quiet')}</div>
         <div class="view-options"><select id="filter" aria-label="OSで絞り込み"><option>すべて</option><option>iOS</option><option>Android</option></select><select id="sort" aria-label="表示順"><option value="new">新しい順</option><option value="old">古い順</option></select></div>
       </section>
-      <p id="selection-hint" class="gallery-hint">画像のチェックを付けると、ZIP保存・削除ができます。</p>
     </header>
     <section id="gallery" class="gallery" tabindex="-1" aria-label="撮影した画像">
       <div id="empty" class="empty">${icon('image')}<h2>撮影した画像がここに並びます</h2><p>端末をUSBで接続し、手動撮影または自動撮影を始めてください。</p><button id="empty-setup" type="button">${icon('cable')}接続を確認する</button></div>

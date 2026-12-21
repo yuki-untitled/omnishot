@@ -250,7 +250,7 @@ input::-webkit-inner-spin-button{
   color:var(--danger-text);
   margin-top:8px}
 
-/* 仕様: docs/spec/web-ui-migration.md#画面と操作（説明を小さく表示し、状態変化で操作位置を動かさない） */
+/* 仕様: docs/spec/web-ui-migration.md#画面と操作（モード説明と制限の案内だけを表示する） */
 .control-hint{
   min-height:18px;
   margin-top:8px;
@@ -348,10 +348,6 @@ details[open] summary::after{
   color:var(--teal);
   white-space:pre-wrap;
   overflow-wrap:anywhere}
-.gallery-hint{
-  font-size:11px;
-  color:var(--muted);
-  padding:10px 0 12px}
 .gallery{
   overflow-y:auto;
   overscroll-behavior:contain;
@@ -774,8 +770,6 @@ dialog::backdrop{
   padding-top:12px}
 .library-bar{
   padding-top:14px}
-.gallery-hint{
-  padding:8px 0}
 .brand p{
   display:none}
 .empty{

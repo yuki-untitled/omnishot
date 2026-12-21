@@ -105,32 +105,32 @@ function renderControls(): void {
   for (const id of ['export', 'delete', 'clear']) disable(id, blocked || !hasSelection);
   disable('select-all', blocked || visible().length === 0);
   disable('save-png', blocked); disable('delete-png', blocked);
-  const status = state.busy || (state.running ? '撮影中' : '停止中');
+  // 仕様: docs/spec/web-ui-migration.md#画面と操作（処理中も既存の状態表示を使い、パネルの高さを変えない）
+  const status = state.busy || (pending ? '処理中' : state.running ? '撮影中' : '停止中');
   setText('status-text', status);
   el('status').title = status;
   const device = el<HTMLSelectElement>('device');
   device.title = device.selectedOptions[0]?.textContent ?? '';
-  el('status').classList.toggle('active', state.running || !!state.busy);
-  // 仕様: docs/spec/web-ui-migration.md#撮影の進捗と完了（詳細と完了はログで確認する）
-  setText('count', `${visible().length}枚${hasSelection ? ` / 選択 ${selected.size}枚` : ''}`);
+  el('status').classList.toggle('active', state.running || blocked);
+  // 仕様: docs/spec/web-ui-migration.md#画面と操作（常設説明の代わりに選択枚数と保存対象を示す）
+  setText('count', `${visible().length}枚${hasSelection ? ` / ${selected.size}枚選択中` : ''}`);
   setText('mode-help', s.mode === '静的'
     ? '静的：画面の変化を検知してから、指定した待ち時間の後に撮影します。'
     : '動的：新しい画像で静止を指定回数確認して撮影します。');
-  setText('capture-hint', blocked
-    ? closing ? '終了処理中です。完了までお待ちください。' : state.busy ? `${state.busy} 完了までお待ちください。` : '処理中です。完了までお待ちください。'
-    : noDevice ? state.devices.length ? '撮影する端末を選択してください。' : '端末をUSB接続し、ロックを解除して「更新」を押してください。'
+  const captureHint = noDevice ? state.devices.length ? '撮影する端末を選択してください。' : '端末をUSB接続し、ロックを解除して「更新」を押してください。'
     : !valid ? '設定欄のエラーを修正すると撮影できます。'
-    : state.running ? '自動撮影中も手動撮影できます。端末の変更・更新は停止後にできます。'
-    : '手動撮影か自動撮影を選べます。停止ボタンは自動撮影中に使えます。');
-  setText('selection-hint', blocked
-    ? '処理の完了後に、画像の選択・ZIP保存・削除ができます。'
-    : hasSelection ? '画像をクリックして拡大。名前をクリックして編集できます。'
-    : '画像のチェックを付けると、ZIP保存・削除ができます。');
+    : '';
+  setText('capture-hint', captureHint);
+  el('capture-hint').hidden = !captureHint;
+  for (const id of ['device', 'refresh', 'manual', 'start', 'stop']) {
+    if (captureHint) el(id).setAttribute('aria-describedby', 'capture-hint');
+    else el(id).removeAttribute('aria-describedby');
+  }
 }
 
 // 仕様: docs/spec/web-ui-migration.md#画面と操作（読み上げで案内と操作を関連付ける）
 for (const id of ['device', 'refresh', 'manual', 'start', 'stop']) el(id).setAttribute('aria-describedby', 'capture-hint');
-for (const id of ['export', 'delete', 'clear']) el(id).setAttribute('aria-describedby', 'selection-hint');
+for (const id of ['export', 'delete', 'clear']) el(id).setAttribute('aria-describedby', 'count');
 function render(): void {
   if (state.closing) { beginClosing(); return; }
   const nextDeviceKey = JSON.stringify(state.devices);
