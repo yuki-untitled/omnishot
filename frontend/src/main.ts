@@ -11,7 +11,9 @@ function setText(id: string, text: string): void {
   const node = el(id);
   if (node.textContent !== text) node.textContent = text;
 }
-let state: State = { devices: [], groups: [], logs: [], busy: '', running: false, closing: false, version: '', release: null };
+// 仕様: docs/spec/web-ui-migration.md#撮影の進捗と完了
+let state: State = { devices: [], groups: [], logs: [], busy: '', running: false, closing: false, version: '', release: null,
+  progress: { phase: '', stable: 0, required: 0, lastFile: '', lastConfirmed: 0, lastManual: false } };
 let selected = new Set<string>();
 let pending = false, loading = false, dirty = false, closing = false, updateDismissed = false;
 let galleryKey = '', deviceKey = '', releaseKey = '', previewFile = '', dragSource = '';
@@ -109,6 +111,24 @@ function renderControls(): void {
   const device = el<HTMLSelectElement>('device');
   device.title = device.selectedOptions[0]?.textContent ?? '';
   el('status').classList.toggle('active', state.running || !!state.busy);
+  // 仕様: docs/spec/web-ui-migration.md#撮影の進捗と完了
+  const progress = state.progress;
+  const phases: Record<string, string> = {
+    receiving: '画面の受信を待機中', baseline: '基準画像を取得・次の画像を待機中',
+    moving: '画面動作中', confirming: `静止確認 ${progress.stable}/${progress.required}`,
+    settling: '画面変化を検知・静止待ち中', saving: '画像を保存中',
+    waiting: '次の画面変化を待機中', reconnecting: '再接続中',
+  };
+  const current = state.running ? phases[progress.phase] ?? '画面の受信を待機中' : '停止中';
+  setText('capture-progress', current);
+  el('capture-progress').title = current;
+  const completion = !progress.lastFile ? '撮影完了の履歴はありません'
+    : progress.lastManual ? '手動撮影完了'
+    : progress.lastConfirmed ? `撮影完了（${progress.lastConfirmed}/${progress.lastConfirmed}）` : '撮影完了';
+  const result = progress.lastFile ? `${completion} · ${progress.lastFile}` : completion;
+  setText('capture-result', result);
+  el('capture-result').title = result;
+  el('capture-result').classList.toggle('completed', !!progress.lastFile);
   setText('count', `${visible().length}枚${hasSelection ? ` / 選択 ${selected.size}枚` : ''}`);
   setText('mode-help', s.mode === '静的'
     ? '静的：画面の変化を検知してから、指定した待ち時間の後に撮影します。'

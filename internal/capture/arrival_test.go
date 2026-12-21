@@ -35,7 +35,13 @@ func TestArrivalSourcePreservesIntervalAndThreeFreshFrames(t *testing.T) {
 	e, _ := captureEngine(t, Config{Mode: "動的", Interval: interval, Frames: 3})
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
-	e.Changed = cancel
+	// 仕様: docs/spec/web-ui-migration.md#撮影の進捗と完了
+	// Progress notifications also arrive before saving; stop only on success.
+	e.Changed = func() {
+		if e.Progress().LastFile != "" {
+			cancel()
+		}
+	}
 	source := &arrivalSource{requests: make(chan uint64), frames: make(chan device.Frame)}
 	var observed []Timing
 	e.Trace = func(v Timing) {

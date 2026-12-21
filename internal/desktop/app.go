@@ -18,14 +18,16 @@ import (
 )
 
 type State struct {
-	Devices []device.Device `json:"devices"`
-	Groups  []library.Group `json:"groups"`
-	Logs    []string        `json:"logs"`
-	Busy    string          `json:"busy"`
-	Running bool            `json:"running"`
-	Closing bool            `json:"closing"`
-	Version string          `json:"version"`
-	Release *update.Release `json:"release"`
+	// 仕様: docs/spec/web-ui-migration.md#撮影の進捗と完了
+	Progress capture.Progress `json:"progress"`
+	Devices  []device.Device  `json:"devices"`
+	Groups   []library.Group  `json:"groups"`
+	Logs     []string         `json:"logs"`
+	Busy     string           `json:"busy"`
+	Running  bool             `json:"running"`
+	Closing  bool             `json:"closing"`
+	Version  string           `json:"version"`
+	Release  *update.Release  `json:"release"`
 }
 
 // App exposes only application operations; lifecycle hooks are not bound to JavaScript.
@@ -108,6 +110,8 @@ func (a *App) GetState(filter string, newest bool) State {
 	s := State{Devices: append([]device.Device{}, a.devices...), Logs: append([]string{}, a.logs...), Busy: a.busy, Closing: a.closing, Version: a.version, Release: a.release}
 	a.mu.Unlock()
 	s.Running = a.engine.Running()
+	// 仕様: docs/spec/web-ui-migration.md#撮影の進捗と完了
+	s.Progress = a.engine.Progress()
 	s.Groups = a.store.Groups(filter, newest)
 	if s.Groups == nil {
 		s.Groups = []library.Group{}

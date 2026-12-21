@@ -6,6 +6,8 @@ export interface Item {
 }
 export interface Group { Session: { ID: number; Name: string; Started: string }; Items: Item[] }
 export interface State {
+  // 仕様: docs/spec/web-ui-migration.md#撮影の進捗と完了
+  progress: { phase: string; stable: number; required: number; lastFile: string; lastConfirmed: number; lastManual: boolean };
   devices: Device[]; groups: Group[]; logs: string[]; busy: string; running: boolean; closing: boolean; version: string;
   release: { tag_name: string; html_url: string } | null;
 }

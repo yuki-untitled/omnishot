@@ -19,6 +19,16 @@ type Config struct {
 	Frames             int
 }
 
+// 仕様: docs/spec/web-ui-migration.md#撮影の進捗と完了
+type Progress struct {
+	Phase         string `json:"phase"`
+	Stable        int    `json:"stable"`
+	Required      int    `json:"required"`
+	LastFile      string `json:"lastFile"`
+	LastConfirmed int    `json:"lastConfirmed"`
+	LastManual    bool   `json:"lastManual"`
+}
+
 func DefaultConfig() Config {
 	return Config{Mode: "静的", Interval: 300 * time.Millisecond, Settling: time.Second, Frames: 3}
 }
@@ -33,14 +43,15 @@ type Engine struct {
 	Changed   func()
 	Failed    func(error)
 	// 仕様: docs/spec/capture-performance.md（開始前に設定する任意の計測窓口）
-	Trace   func(Timing)
-	config  Config
-	running bool
-	active  device.Device
-	session int
-	stream  *device.Stream
-	cancel  context.CancelFunc
-	done    chan struct{}
+	Trace    func(Timing)
+	config   Config
+	progress Progress // 仕様: docs/spec/web-ui-migration.md#撮影の進捗と完了
+	running  bool
+	active   device.Device
+	session  int
+	stream   *device.Stream
+	cancel   context.CancelFunc
+	done     chan struct{}
 }
 
 func New(m *device.Manager, s *library.Store, log func(string), changed func()) *Engine {
@@ -49,6 +60,24 @@ func New(m *device.Manager, s *library.Store, log func(string), changed func()) 
 func (e *Engine) Configure(c Config) { e.mu.Lock(); e.config = c; e.mu.Unlock() }
 func (e *Engine) Config() Config     { e.mu.RLock(); defer e.mu.RUnlock(); return e.config }
 func (e *Engine) Running() bool      { e.mu.RLock(); defer e.mu.RUnlock(); return e.running }
+
+// 仕様: docs/spec/web-ui-migration.md#撮影の進捗と完了
+func (e *Engine) Progress() Progress {
+	e.mu.RLock()
+	defer e.mu.RUnlock()
+	return e.progress
+}
+
+// 仕様: docs/spec/web-ui-migration.md#撮影の進捗と完了
+func (e *Engine) setProgress(phase string, stable, required int) {
+	e.mu.Lock()
+	changed := e.progress.Phase != phase || e.progress.Stable != stable || e.progress.Required != required
+	e.progress.Phase, e.progress.Stable, e.progress.Required = phase, stable, required
+	e.mu.Unlock()
+	if changed {
+		e.Changed()
+	}
+}
 
 // SetupAction serializes the complete action with capture start and stopped manual capture.
 func (e *Engine) SetupAction(ctx context.Context, d device.Device) (string, error) {
@@ -77,6 +106,8 @@ func (e *Engine) Start(ctx context.Context, id string) error {
 	e.mu.Lock()
 	e.active = d
 	e.running = true
+	// 仕様: docs/spec/web-ui-migration.md#撮影の進捗と完了
+	e.progress.Phase, e.progress.Stable, e.progress.Required = "receiving", 0, 0
 	e.cancel = cancel
 	e.done = make(chan struct{})
 	done := e.done
@@ -147,9 +178,11 @@ func (e *Engine) Manual(ctx context.Context, id string) error {
 	if img == nil {
 		return errors.New("画面を取得できませんでした。時間を置いて再度お試しください")
 	}
-	return e.save(img, d, e.Config().Prefix, true, session)
+	return e.save(img, d, e.Config().Prefix, true, session, 0)
 }
-func (e *Engine) save(img image.Image, d device.Device, prefix string, manual bool, session int) error {
+
+// 仕様: docs/spec/web-ui-migration.md#撮影の進捗と完了
+func (e *Engine) save(img image.Image, d device.Device, prefix string, manual bool, session, confirmed int) error {
 	started := e.traceStart()
 	meta := library.Metadata{DeviceName: d.Name, OS: d.OS, OSVersion: d.Version, Manual: manual}
 	var item library.Item
@@ -172,6 +205,13 @@ func (e *Engine) save(img image.Image, d device.Device, prefix string, manual bo
 	}
 
 	notifiedAt := e.traceStart()
+	// Preserve the completed count independently of subsequent comparisons and log updates.
+	e.mu.Lock()
+	e.progress.LastFile, e.progress.LastConfirmed, e.progress.LastManual = item.File, confirmed, manual
+	if !manual {
+		e.progress.Phase, e.progress.Stable, e.progress.Required = "waiting", 0, 0
+	}
+	e.mu.Unlock()
 	e.Log("撮影完了: " + item.File)
 	e.Changed()
 	if e.Trace != nil {
@@ -213,6 +253,8 @@ func (e *Engine) run(ctx context.Context, d device.Device) error {
 			return err
 		}
 		retries++
+		// 仕様: docs/spec/web-ui-migration.md#撮影の進捗と完了
+		e.setProgress("reconnecting", 0, 0)
 		e.Log(fmt.Sprintf("接続が切れました。再接続しています (%d/2): %v", retries, err))
 		if !wait(ctx, 1500*time.Millisecond) {
 			return nil
@@ -239,6 +281,8 @@ type frameSource interface {
 }
 
 func (e *Engine) consume(ctx context.Context, s frameSource, d device.Device) error {
+	// 仕様: docs/spec/web-ui-migration.md#撮影の進捗と完了
+	e.setProgress("receiving", 0, 0)
 	compare := comparison{}
 	var last uint64
 	stable := 0
@@ -324,11 +368,13 @@ func (e *Engine) consume(ctx context.Context, s frameSource, d device.Device) er
 		if !comparable {
 			stable = 0
 			captured = false
+			e.setProgress("baseline", 0, 0)
 			continue
 		}
 		take := false
 		if conf.Mode == "静的" {
 			if changed {
+				e.setProgress("settling", 0, 0)
 				e.Log("変化を検知しました。待機しています…")
 				if !wait(ctx, conf.Settling) {
 					break
@@ -342,14 +388,18 @@ func (e *Engine) consume(ctx context.Context, s frameSource, d device.Device) er
 					last = latest.Sequence
 				}
 				take = true
+			} else {
+				e.setProgress("waiting", 0, 0)
 			}
 		} else {
 			if changed {
 				stable = 0
 				captured = false
+				e.setProgress("moving", 0, 0)
 				e.Log("画面動作中…")
 			} else if !captured {
 				stable++
+				e.setProgress("confirming", stable, conf.Frames)
 				e.Log(fmt.Sprintf("静止確認: %d/%d", stable, conf.Frames))
 				if stable >= conf.Frames {
 					take = true
@@ -364,7 +414,13 @@ func (e *Engine) consume(ctx context.Context, s frameSource, d device.Device) er
 			e.mu.RLock()
 			session := e.session
 			e.mu.RUnlock()
-			if err := e.save(frame.Image, d, e.Config().Prefix, false, session); err != nil {
+			// 仕様: docs/spec/web-ui-migration.md#撮影の進捗と完了
+			confirmed := 0
+			if conf.Mode != "静的" {
+				confirmed = stable
+			}
+			e.setProgress("saving", stable, conf.Frames)
+			if err := e.save(frame.Image, d, e.Config().Prefix, false, session, confirmed); err != nil {
 				return err
 			}
 			// 仕様: docs/spec/screenshot-capture.md#取得画像の受け渡しと保存後の比較

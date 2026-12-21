@@ -91,6 +91,54 @@ func TestDynamicCaptureImageSequences(t *testing.T) {
 	}
 }
 
+// 仕様: docs/spec/web-ui-migration.md#撮影の進捗と完了
+func TestCaptureProgressRetainsCompletion(t *testing.T) {
+	e, _ := captureEngine(t, Config{Mode: "動的", Interval: time.Nanosecond, Frames: 3})
+	a, b := solid(8, 8, 0), solid(8, 8, 255)
+	frames := []device.Frame{frame(1, a), frame(2, a), frame(3, a), frame(4, a), frame(5, a), frame(6, b), frame(7, b)}
+	runFrames(t, e, frames, func(i int) {
+		p := e.Progress()
+		switch i {
+		case 1:
+			if p.Phase != "baseline" || p.Stable != 0 || p.LastFile != "" {
+				t.Fatalf("baseline counted as confirmation: %+v", p)
+			}
+		case 3:
+			if p.Phase != "confirming" || p.Stable != 2 || p.Required != 3 || p.LastFile != "" {
+				t.Fatalf("incorrect intermediate progress: %+v", p)
+			}
+		case 4, 5:
+			if p.Phase != "waiting" || p.LastConfirmed != 3 || p.LastFile == "" || p.LastManual {
+				t.Fatalf("completion missing while waiting: %+v", p)
+			}
+		case 6:
+			if p.Phase != "moving" || p.LastConfirmed != 3 || p.LastFile == "" {
+				t.Fatalf("movement erased completion: %+v", p)
+			}
+		}
+	})
+	p := e.Progress()
+	if p.Phase != "confirming" || p.Stable != 1 || p.LastConfirmed != 3 || p.LastFile == "" {
+		t.Fatalf("next comparison erased completion: %+v", p)
+	}
+	// A manual success has its own result without borrowing the automatic count.
+	if err := e.save(a, device.Device{OS: "Android"}, "", true, e.session, 0); err != nil {
+		t.Fatal(err)
+	}
+	p = e.Progress()
+	if !p.LastManual || p.LastConfirmed != 0 || p.Phase != "confirming" || p.Stable != 1 {
+		t.Fatalf("manual capture changed automatic progress: %+v", p)
+	}
+	// A failed save must leave the last successful result intact.
+	e.Store.Dir = filepath.Join(t.TempDir(), "missing")
+	if err := e.save(a, device.Device{OS: "Android"}, "", false, e.session, 3); err == nil {
+		t.Fatal("expected save failure")
+	}
+	if got := e.Progress(); got != p {
+		t.Fatalf("failed save changed completion: before %+v, after %+v", p, got)
+	}
+}
+
 // 仕様: docs/spec/screenshot-capture.md#受入基準 — 撮影中の設定は次の判定に反映する。
 func TestDynamicSettingsApplyOnNextComparison(t *testing.T) {
 	e, logs := captureEngine(t, Config{Mode: "動的", Interval: time.Nanosecond, Frames: 3})
@@ -153,7 +201,13 @@ func TestStaticCaptureSettlingAndCancellation(t *testing.T) {
 					}
 				}
 			}
-			e.Changed = cancel // End after saving, without waiting through the static cooldown.
+			// 仕様: docs/spec/web-ui-migration.md#撮影の進捗と完了
+			// End after saving, rather than on an earlier progress notification.
+			e.Changed = func() {
+				if e.Progress().LastFile != "" {
+					cancel()
+				}
+			}
 			images := []image.Image{solid(8, 8, 0), solid(8, 8, 255), solid(8, 8, 128)}
 			i := 0
 			source := frameReader(func() (device.Frame, error) {
