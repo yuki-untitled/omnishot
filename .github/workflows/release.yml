@@ -60,12 +60,13 @@ jobs:
         env:
           OMNISHOT_VERSION: ${{ github.ref_name }}
         run: go run ./cmd/dmg -output "OmniShot-${OMNISHOT_VERSION}-${{ matrix.label }}.dmg"
-      - name: Name Windows application
+      # 仕様: docs/spec/windows-distribution.md（単体exeは配布しない）
+      - name: Stage Windows distributions
         if: runner.os == 'Windows'
-        env:
-          OMNISHOT_VERSION: ${{ github.ref_name }}
         shell: pwsh
-        run: Move-Item dist/OmniShot.exe "OmniShot-$env:OMNISHOT_VERSION-windows-x64.exe"
+        run: |
+          Copy-Item dist/OmniShot-*-setup.exe .
+          Copy-Item dist/OmniShot-*-portable.zip .
       - name: Name tool record
         env:
           OMNISHOT_VERSION: ${{ github.ref_name }}
@@ -76,7 +77,8 @@ jobs:
           name: ${{ matrix.label }}
           path: |
             OmniShot-*.dmg
-            OmniShot-*.exe
+            OmniShot-*-setup.exe
+            OmniShot-*-portable.zip
             OmniShot-*-tools.json
           if-no-files-found: error
   release:

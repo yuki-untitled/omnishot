@@ -19,6 +19,8 @@
 | `cmd/tooldeps`、`internal/tooldeps` | 同梱ツールの更新候補作成・固定版の取得とハッシュ検証 |
 | `tool-dependencies.json` | 同梱ツールの版・取得元・SHA-256 |
 
+画面の整理方針は[保守性と操作の仕上げ](../spec/web-ui-migration.md#保守性と操作の仕上げ)を参照してください。`frontend/src/main.ts`は状態更新と操作、`shell.ts`は画面の骨格、`presentation.ts`は一覧・診断結果の表示、`settings.ts`は設定値の判定と要約を担当します。Goとの操作窓口は`internal/desktop`内で、`app.go`の撮影制御・終了管理、`settings.go`の設定、`gallery.go`の画像整理と書き出し、`setup.go`の接続準備に分かれます。
+
 ## 起動
 
 対象はMacとWindowsです。Go・Node.jsとCコンパイラの準備は [ビルド手順](build.md#準備) を参照してください。

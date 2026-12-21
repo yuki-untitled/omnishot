@@ -52,15 +52,19 @@ jobs:
       - name: Create Mac disk image
         if: runner.os == 'macOS'
         run: go run ./cmd/dmg -output OmniShot-${{ matrix.label }}.dmg
-      - name: Name Windows application
+      # 仕様: docs/spec/windows-distribution.md（単体exeは配布しない）
+      - name: Stage Windows distributions
         if: runner.os == 'Windows'
         shell: pwsh
-        run: Move-Item dist/OmniShot.exe OmniShot-windows-x64.exe
+        run: |
+          Copy-Item dist/OmniShot-*-setup.exe .
+          Copy-Item dist/OmniShot-*-portable.zip .
       - uses: actions/upload-artifact@v7
         with:
           name: OmniShot-${{ matrix.label }}-unverified
           path: |
             OmniShot-*.dmg
-            OmniShot-*.exe
+            OmniShot-*-setup.exe
+            OmniShot-*-portable.zip
             dist/tool-dependencies.json
           if-no-files-found: error

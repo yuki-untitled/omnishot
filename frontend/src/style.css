@@ -168,6 +168,16 @@ input,select{
   color:var(--text);
   padding:7px 10px;
   min-width:0}
+/* 仕様: docs/spec/web-ui-migration.md#保守性と操作の仕上げ */
+input[type=number]{
+  font-variant-numeric:tabular-nums}
+input[aria-invalid=true]{
+  border-color:var(--danger-text)}
+.input-error{
+  display:block;
+  margin-top:6px;
+  color:var(--danger-text);
+  font-size:12px}
 input::placeholder{
   color:var(--muted);
   opacity:1}
@@ -198,9 +208,11 @@ input::-webkit-inner-spin-button{
   padding-top:16px;
   border-top:1px solid var(--line)}
 .device-field{
-  width:30%;
+  flex:1 1 190px;
   max-width:330px;
-  min-width:190px}
+  min-width:140px}
+.device-field select{
+  text-overflow:ellipsis}
 /* 仕様: docs/spec/web-ui-migration.md#画面と操作（状態の文字数が変わってもボタンを右端に保つ） */
 .shutter-actions{
   display:flex;
@@ -209,7 +221,9 @@ input::-webkit-inner-spin-button{
   align-items:center;
   margin-left:auto}
 .status{
-  min-width:96px;
+  width:112px;
+  min-width:0;
+  flex-shrink:0;
   font-size:12px;
   color:var(--muted);
   display:inline-flex;
@@ -217,6 +231,11 @@ input::-webkit-inner-spin-button{
   align-items:center;
   justify-content:flex-end;
   white-space:nowrap}
+.status>span{
+  min-width:0;
+  overflow:hidden;
+  text-overflow:ellipsis;
+  font-variant-numeric:tabular-nums}
 .status::before{
   content:"";
   width:6px;
@@ -268,6 +287,8 @@ input::-webkit-inner-spin-button{
   height:32px;
   font-size:12px}
 .console{
+  /* 仕様: docs/spec/web-ui-migration.md#画面と操作（ログを操作パネルとギャラリーの間に置く） */
+  margin-top:12px;
   border:1px solid var(--line);
   border-radius:7px;
   background:var(--log)}
@@ -287,6 +308,31 @@ summary::after{
   margin-left:auto}
 details[open] summary::after{
   content:"−"}
+/* 仕様: docs/spec/web-ui-migration.md#画面と操作（設定欄の開閉で一覧を広げ、撮影操作を残す） */
+.capture-settings>summary{
+  padding:0 0 12px;
+  font-size:12px;
+  color:var(--text)}
+.capture-settings:not([open])>summary{
+  padding-bottom:0}
+.capture-settings>summary::after{
+  content:"設定を表示 ＋";
+  color:var(--muted);
+  font-size:11px;
+  flex-shrink:0;
+  white-space:nowrap}
+.capture-settings[open]>summary::after{
+  content:"設定を隠す −"}
+.capture-summary{
+  min-width:0;
+  overflow:hidden;
+  text-overflow:ellipsis;
+  white-space:nowrap;
+  font-size:11px;
+  color:var(--muted)}
+.capture-settings:not([open])~.capture-actions{
+  margin-top:10px;
+  padding-top:10px}
 #log-last{
   overflow:hidden;
   text-overflow:ellipsis;
@@ -300,7 +346,8 @@ details[open] summary::after{
   overflow:auto;
   font:11px/1.65 ui-monospace,SFMono-Regular,Consolas,monospace;
   color:var(--teal);
-  white-space:pre-wrap}
+  white-space:pre-wrap;
+  overflow-wrap:anywhere}
 .gallery-hint{
   font-size:11px;
   color:var(--muted);
@@ -332,7 +379,11 @@ details[open] summary::after{
   display:flex;
   align-items:center;
   gap:10px}
-.session-header span{
+.session-header>div:first-child{
+  min-width:0}
+.session-header>div:first-child>span,.session-actions{
+  flex-shrink:0}
+.session-header>div:first-child>span{
   font-size:11px;
   color:var(--muted)}
 .session-name{
@@ -350,6 +401,11 @@ details[open] summary::after{
 .session-name svg{
   width:12px;
   color:var(--muted)}
+.session-name>span{
+  overflow:hidden;
+  text-overflow:ellipsis;
+  white-space:nowrap;
+  min-width:0}
 .session-actions{
   gap:5px!important}
 .session-actions button{
@@ -516,6 +572,13 @@ dialog{
 dialog::backdrop{
   background:#050d16cc;
   backdrop-filter:blur(3px)}
+/* 仕様: docs/spec/web-ui-migration.md#保守性と操作の仕上げ */
+.preview-dialog[open],.guide-dialog[open]{
+  display:flex;
+  flex-direction:column;
+  overflow:hidden}
+.dialog-header,.tabs,.preview-position{
+  flex-shrink:0}
 .dialog-header{
   display:flex;
   align-items:center;
@@ -529,6 +592,7 @@ dialog::backdrop{
   white-space:nowrap;
   min-width:0}
 .dialog-header button{
+  flex-shrink:0;
   font-size:12px}
 .preview-dialog{
   width:calc(100vw - 72px);
@@ -536,8 +600,10 @@ dialog::backdrop{
   height:calc(100vh - 64px);
   max-height:900px}
 .preview-body{
-  height:calc(100% - 104px);
+  flex:1;
+  min-height:0;
   display:grid;
+  grid-template-rows:minmax(0,1fr);
   grid-template-columns:36px minmax(0,1fr) 36px 210px;
   gap:12px;
   align-items:center;
@@ -596,7 +662,8 @@ dialog::backdrop{
 .guide-content{
   padding:22px;
   overflow:auto;
-  height:calc(100% - 130px);
+  flex:1;
+  min-height:0;
   font-size:13px;
   line-height:1.9}
 .guide-content h3{
@@ -618,7 +685,7 @@ dialog::backdrop{
   color:var(--accent)}
 .diagnostics{
   display:grid;
-  grid-template-columns:1fr 1fr;
+  grid-template-columns:repeat(2,minmax(0,1fr));
   gap:24px}
 .diagnostics article{
   border:1px solid var(--line);
@@ -627,6 +694,7 @@ dialog::backdrop{
   margin:12px 0}
 .diagnostics h4{
   margin:0;
+  overflow-wrap:anywhere;
   color:var(--text)}
 .diagnostics p{
   color:var(--muted)}
@@ -680,10 +748,9 @@ dialog::backdrop{
   padding:7px 10px;
   gap:5px}
 .device-field{
-  min-width:180px;
-  width:26%}
+  min-width:140px}
 .status{
-  min-width:85px}
+  width:85px}
 .session-header{
   margin-bottom:10px}
 .cards{
@@ -727,4 +794,7 @@ dialog::backdrop{
   margin:12px 20px;
   padding:8px 12px;
   font-size:12px;
+  flex-shrink:0;
+  max-height:80px;
+  overflow:auto;
   overflow-wrap:anywhere}

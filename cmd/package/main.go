@@ -15,6 +15,7 @@ import (
 	"strings"
 
 	"github.com/yuki-untitled/omnishot/internal/tooldeps"
+	"github.com/yuki-untitled/omnishot/internal/windist"
 )
 
 func main() {
@@ -26,6 +27,10 @@ func main() {
 	}
 	if runtime.GOOS != "darwin" && runtime.GOOS != "windows" {
 		fail(fmt.Errorf("package on macOS or Windows"))
+	}
+	// 仕様: docs/spec/windows-distribution.md#実現内容what
+	if runtime.GOOS == "windows" && runtime.GOARCH != "amd64" {
+		fail(fmt.Errorf("Windows packaging requires x64"))
 	}
 	// Build local assets before embedding; no Node runtime is shipped to users.
 	npm := "npm"
@@ -99,7 +104,12 @@ func main() {
 	cmd := exec.Command("go", "build", "-tags", "production", "-trimpath", "-ldflags", flags, "-o", output, "./cmd/omnishot")
 	cmd.Env = append(os.Environ(), "CGO_ENABLED=1")
 	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
-	if err := cmd.Run(); err != nil {
+	// 仕様: docs/spec/windows-distribution.md#受入基準
+	build := cmd.Run
+	if runtime.GOOS == "windows" {
+		build = func() error { return windist.WithResources(".", *version, cmd.Run) }
+	}
+	if err := build(); err != nil {
 		fail(err)
 	}
 	// 仕様: docs/spec/bugs/LOCAL-051_Mac配布アプリの署名検証が失敗する.md#受入基準
@@ -122,6 +132,14 @@ func main() {
 	}
 	if err := os.WriteFile(filepath.Join("dist", tooldeps.LockPath), manifest, 0644); err != nil {
 		fail(err)
+	}
+	// 仕様: docs/spec/windows-distribution.md#実現内容what
+	if runtime.GOOS == "windows" {
+		if err := windist.Create(".", *version); err != nil {
+			fail(err)
+		}
+		fmt.Println("Windows setup and portable ZIP: dist/")
+		return
 	}
 	fmt.Println(output)
 }

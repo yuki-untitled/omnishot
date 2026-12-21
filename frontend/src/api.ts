@@ -10,7 +10,8 @@ export interface State {
   release: { tag_name: string; html_url: string } | null;
 }
 export interface Settings { mode: string; prefix: string; interval: number; settling: number; frames: number }
-export interface Setup { Device: Device; Message: string; Action: string }
+// 仕様: docs/spec/setup-guide.md#windowsの接続サービスと導入案内
+export interface Setup { Device: Device; Message: string; Action: string; InstallAppleDevices: boolean }
 interface API {
   GetState(filter: string, newest: boolean): Promise<State>;
   RefreshDevices(): Promise<void>;
@@ -25,6 +26,8 @@ interface API {
   Export(files: string[], session: number, png: boolean): Promise<void>;
   Diagnose(): Promise<Setup[]>;
   SetupAction(id: string): Promise<string>;
+  // 仕様: docs/spec/setup-guide.md#windowsの接続サービスと導入案内
+  OpenAppleDevices(): Promise<void>;
   OpenRelease(): Promise<void>;
   Quit(): Promise<void>;
 }

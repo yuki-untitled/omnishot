@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"runtime"
 	"strings"
 	"time"
 )
@@ -143,13 +144,21 @@ func (m *Manager) Resolve(ctx context.Context, id string) (Device, error) {
 type Setup struct {
 	Device          Device
 	Message, Action string
+	// 仕様: docs/spec/setup-guide.md#windowsの接続サービスと導入案内
+	InstallAppleDevices bool
 }
 
 func (m *Manager) Setup(ctx context.Context) []Setup {
 	result := []Setup{}
 	_, usbErr := usbConnections(ctx)
 	if usbErr != nil {
-		result = append(result, Setup{Device: Device{OS: "iOS"}, Message: "USB接続サービスに接続できません。WindowsではApple Devices / iTunesのドライバーも確認してください。"})
+		// 仕様: docs/spec/setup-guide.md#windowsの接続サービスと導入案内
+		s := Setup{Device: Device{OS: "iOS", Name: "接続サービス"}, Message: "USB接続サービスに接続できません。Macを再起動してから、もう一度確認してください。"}
+		if runtime.GOOS == "windows" {
+			s.Message = "iPhone用の接続サービスを利用できません。未導入の場合は「Appleデバイス」をインストールしてください。導入済みの場合はAppleデバイスを開くか、Windowsを再起動してください。その後「状態を更新」で再確認してください。"
+			s.InstallAppleDevices = true
+		}
+		result = append(result, s)
 	}
 	for _, d := range m.IOSDevices(ctx) {
 		s := Setup{Device: d, Message: "端末のロックを解除し、「このコンピュータを信頼」を許可してください"}

@@ -1,15 +1,20 @@
 // 仕様: docs/spec/web-ui-migration.md#画面と操作、docs/spec/gallery.md、docs/spec/session-grouping.md
-import { api, imageURL, type State, type Item, type Group, type Settings } from './api.js';
+import { api, imageURL, type State, type Item, type Settings } from './api.js';
 import { icon } from './icons.js';
+import { escape, galleryMarkup, diagnosticsMarkup } from './presentation.js';
+import { shell } from './shell.js';
+import { settingFields, settingsSummary, validateSettings } from './settings.js';
 
 const el = <T extends HTMLElement = HTMLElement>(id: string): T => document.getElementById(id) as T;
-const escape = (s: string): string => s.replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
-const button = (id: string, label: string, glyph: string, cls = ''): string => `<button id="${id}" class="${cls}" type="button" aria-label="${escape(label)}">${icon(glyph)}<span>${label}</span></button>`;
-const groupName = (g: Group): string => g.Session.ID === 0 ? '未分類' : g.Session.Name || `セッション ${g.Session.ID}`;
+// 仕様: docs/spec/web-ui-migration.md#保守性と操作の仕上げ
+function setText(id: string, text: string): void {
+  const node = el(id);
+  if (node.textContent !== text) node.textContent = text;
+}
 let state: State = { devices: [], groups: [], logs: [], busy: '', running: false, closing: false, version: '', release: null };
 let selected = new Set<string>();
 let pending = false, loading = false, dirty = false, closing = false, updateDismissed = false;
-let galleryKey = '', deviceKey = '', previewFile = '', dragSource = '';
+let galleryKey = '', deviceKey = '', releaseKey = '', previewFile = '', dragSource = '';
 let refreshTimer: ReturnType<typeof setTimeout> | undefined;
 let renameTarget: { file?: string; session?: number } = {};
 let lastFocus: HTMLElement | null = null;
@@ -21,52 +26,7 @@ const settings = (): Settings => ({
   interval: Number(el<HTMLInputElement>('interval').value), settling: Number(el<HTMLInputElement>('settling').value), frames: Number(el<HTMLInputElement>('frames').value),
 });
 
-el('app').innerHTML = `
-  <main class="workspace">
-    <header class="fixed-area">
-      <div id="update" class="update" hidden></div>
-      <div class="titlebar">
-        <div class="brand"><img src="/icon.png" alt="" width="36" height="36"><div><h1>OmniShot</h1><p>撮影から整理まで、ひとつの場所で。</p></div></div>
-        <nav aria-label="アプリの操作">${button('diagnose', '接続確認', 'cable')}${button('help', '使い方', 'help')}${button('quit', '終了', 'quit', 'quiet')}</nav>
-      </div>
-      <section class="capture-panel" aria-label="撮影設定と端末操作">
-        <form id="settings" class="settings" novalidate>
-          <label>チェック間隔 <span class="input-unit"><input id="interval" type="number" min="0.1" max="30" step="0.1" value="0.3" required><span>秒</span></span></label>
-          <label id="settling-field">静止待ち時間 <span class="input-unit"><input id="settling" type="number" min="0.1" max="30" step="0.1" value="1" required><span>秒</span></span></label>
-          <label id="frames-field" hidden>判定回数 <span class="input-unit"><input id="frames" type="number" min="1" max="10" step="1" value="3" required><span>回</span></span></label>
-          <label>撮影モード<select id="mode" aria-describedby="mode-help"><option>静的</option><option>動的</option></select></label>
-          <label>ファイル名の接頭辞 <span class="optional">任意</span><input id="prefix" type="text" placeholder="例：ログイン手順" autocomplete="off"></label>
-        </form>
-        <!-- 仕様: docs/spec/web-ui-migration.md#画面と操作（モードの説明と操作できない理由） -->
-        <p id="mode-help" class="control-hint">静的：画面の変化を検知してから、指定した待ち時間の後に撮影します。</p>
-        <p id="settings-error" class="field-error" role="alert" hidden></p>
-        <div class="capture-actions">
-          <label class="device-field">撮影する端末<select id="device" aria-label="撮影する端末"><option value="">端末を確認中…</option></select></label>
-          ${button('refresh', '更新', 'refresh')}
-          <!-- 仕様: docs/spec/web-ui-migration.md#画面と操作（状態と撮影操作をこの順で右寄せ） -->
-          <div class="shutter-actions"><span id="status" role="status" class="status">準備中…</span>${button('manual', '手動撮影', 'camera', 'info')}${button('start', '自動撮影', 'play', 'primary')}${button('stop', '停止', 'stop', 'danger-outline')}</div>
-        </div>
-        <p id="capture-hint" class="control-hint">端末の接続を確認しています。</p>
-      </section>
-      <div id="error" class="error" role="alert" hidden><span></span>${button('dismiss-error', '閉じる', 'close', 'icon-only')}</div>
-      <section class="library-bar" aria-label="画像の整理">
-        <div class="library-heading"><h2>ギャラリー</h2><span id="count">0枚</span></div>
-        <div class="selection-actions">${button('select-all', '全選択', 'check')}${button('clear', '選択解除', 'close', 'quiet')}${button('export', 'ZIP保存', 'download', 'info')}${button('delete', '削除', 'trash', 'danger-quiet')}</div>
-        <div class="view-options"><select id="filter" aria-label="OSで絞り込み"><option>すべて</option><option>iOS</option><option>Android</option></select><select id="sort" aria-label="表示順"><option value="new">新しい順</option><option value="old">古い順</option></select></div>
-      </section>
-      <details class="console" id="console"><summary>${icon('log')}<span>ログ</span><span id="log-last"></span></summary><pre id="logs" tabindex="0" aria-label="撮影ログ"></pre></details>
-      <p id="selection-hint" class="gallery-hint">画像のチェックを付けると、ZIP保存・削除ができます。</p>
-    </header>
-    <section id="gallery" class="gallery" tabindex="-1" aria-label="撮影した画像">
-      <div id="empty" class="empty">${icon('image')}<h2>撮影した画像がここに並びます</h2><p>端末をUSBで接続し、手動撮影または自動撮影を始めてください。</p><button id="empty-setup" type="button">${icon('cable')}接続を確認する</button></div>
-      <div id="groups"></div>
-    </section>
-    <footer class="workspace-footer"><span>画像は終了時に削除されます。必要な画像は保存してください。</span><span id="version"></span></footer>
-  </main>
-  <dialog id="preview" class="preview-dialog" aria-labelledby="preview-title"><div class="dialog-header"><h2 id="preview-title"></h2>${button('preview-close', '閉じる', 'close')}</div><div class="preview-body"><button id="previous" class="icon-only" aria-label="前の画像">${icon('left')}</button><img id="preview-image" alt=""><button id="next" class="icon-only" aria-label="次の画像">${icon('right')}</button><aside><h3>撮影情報</h3><dl id="metadata"></dl>${button('save-png', 'PNG保存', 'download', 'info')}${button('delete-png', '画像を削除', 'trash', 'danger-quiet')}</aside></div><p id="preview-position" class="preview-position"></p></dialog>
-  <dialog id="guide" class="guide-dialog" aria-labelledby="guide-title"><div class="dialog-header"><h2 id="guide-title">使い方</h2>${button('guide-close', '閉じる', 'close')}</div><nav id="guide-tabs" class="tabs" aria-label="使い方の項目"></nav><div id="guide-content" class="guide-content"></div></dialog>
-  <dialog id="rename" class="rename-dialog" aria-labelledby="rename-title"><form id="rename-form"><h2 id="rename-title">名前を変更</h2><label>表示名<input id="rename-input" type="text" autocomplete="off"></label><div class="dialog-actions">${button('rename-cancel', 'キャンセル', 'close')}<button type="submit" class="primary">${icon('check')}変更する</button></div></form></dialog>
-  <div id="closing" class="closing" role="status" hidden><div>${icon('stop')}<h2>OmniShotを終了しています</h2><p>撮影を停止し、接続と一時データを片付けています。</p></div></div>`;
+el('app').innerHTML = shell;
 
 // 仕様: docs/spec/manual-capture.md#実現内容（OSに合わせてショートカットを表示する）
 const macShortcut = /Mac/.test(navigator.platform);
@@ -85,7 +45,11 @@ function showError(error: unknown): void {
   const dialog = document.querySelector<HTMLDialogElement>('dialog[open]');
   if (dialog) {
     let feedback = dialog.querySelector<HTMLElement>('.dialog-error');
-    if (!feedback) { feedback = document.createElement('p'); feedback.className = 'dialog-error'; feedback.setAttribute('role', 'alert'); dialog.prepend(feedback); }
+    if (!feedback) {
+      feedback = document.createElement('p'); feedback.className = 'dialog-error'; feedback.setAttribute('role', 'alert');
+      const header = dialog.querySelector('.dialog-header');
+      if (header) header.after(feedback); else dialog.prepend(feedback);
+    }
     feedback.textContent = message;
   }
 }
@@ -107,18 +71,28 @@ function queueReload(): void {
   if (refreshTimer) return;
   refreshTimer = setTimeout(() => { refreshTimer = undefined; void reload(); }, 60);
 }
-function validate(): boolean {
-  const s = settings();
-  const invalid = !Number.isFinite(s.interval) || s.interval < .1 || s.interval > 30 || (s.mode === '静的' ? !Number.isFinite(s.settling) || s.settling < .1 || s.settling > 30 : !Number.isInteger(s.frames) || s.frames < 1 || s.frames > 10);
+// 仕様: docs/spec/web-ui-migration.md#保守性と操作の仕上げ
+function validate(s = settings()): boolean {
+  const errors = validateSettings(s);
+  for (const field of settingFields) {
+    const message = errors[field] ?? '';
+    el(field).setAttribute('aria-invalid', String(!!message));
+    setText(`${field}-error`, message);
+    el(`${field}-error`).hidden = !message;
+  }
+  const invalid = Object.keys(errors).length > 0;
   el('settings-error').hidden = !invalid;
-  el('settings-error').textContent = invalid ? '秒数は0.1〜30、判定回数は1〜10の整数で入力してください。' : '';
+  setText('settings-error', invalid ? '設定にエラーがあります。設定欄を開き、赤い項目を確認してください。' : '');
   return !invalid;
 }
 // 仕様: docs/spec/web-ui-migration.md#画面と操作（選択中のモードと操作の制限を案内する）
 function renderControls(): void {
   const blocked = pending || !!state.busy || closing;
   const noDevice = !el<HTMLSelectElement>('device').value;
-  const valid = validate();
+  const s = settings();
+  const valid = validate(s);
+  // 仕様: docs/spec/web-ui-migration.md#画面と操作（折りたたみ中も現在の設定を要約する）
+  setText('capture-summary', settingsSummary(s));
   const disable = (id: string, value: boolean): void => { (el(id) as HTMLButtonElement).disabled = value; };
   disable('device', blocked || state.running); disable('refresh', blocked || state.running);
   for (const id of ['diagnose', 'empty-setup', 'filter', 'sort']) disable(id, blocked);
@@ -129,22 +103,26 @@ function renderControls(): void {
   for (const id of ['export', 'delete', 'clear']) disable(id, blocked || !hasSelection);
   disable('select-all', blocked || visible().length === 0);
   disable('save-png', blocked); disable('delete-png', blocked);
-  el('status').textContent = state.busy || (state.running ? '撮影中' : '停止中');
+  const status = state.busy || (state.running ? '撮影中' : '停止中');
+  setText('status-text', status);
+  el('status').title = status;
+  const device = el<HTMLSelectElement>('device');
+  device.title = device.selectedOptions[0]?.textContent ?? '';
   el('status').classList.toggle('active', state.running || !!state.busy);
-  el('count').textContent = `${visible().length}枚${hasSelection ? ` / 選択 ${selected.size}枚` : ''}`;
-  el('mode-help').textContent = settings().mode === '静的'
+  setText('count', `${visible().length}枚${hasSelection ? ` / 選択 ${selected.size}枚` : ''}`);
+  setText('mode-help', s.mode === '静的'
     ? '静的：画面の変化を検知してから、指定した待ち時間の後に撮影します。'
-    : '動的：新しい画像で静止を指定回数確認して撮影します。';
-  el('capture-hint').textContent = blocked
+    : '動的：新しい画像で静止を指定回数確認して撮影します。');
+  setText('capture-hint', blocked
     ? closing ? '終了処理中です。完了までお待ちください。' : state.busy ? `${state.busy} 完了までお待ちください。` : '処理中です。完了までお待ちください。'
     : noDevice ? state.devices.length ? '撮影する端末を選択してください。' : '端末をUSB接続し、ロックを解除して「更新」を押してください。'
     : !valid ? '設定欄のエラーを修正すると撮影できます。'
     : state.running ? '自動撮影中も手動撮影できます。端末の変更・更新は停止後にできます。'
-    : '手動撮影か自動撮影を選べます。停止ボタンは自動撮影中に使えます。';
-  el('selection-hint').textContent = blocked
+    : '手動撮影か自動撮影を選べます。停止ボタンは自動撮影中に使えます。');
+  setText('selection-hint', blocked
     ? '処理の完了後に、画像の選択・ZIP保存・削除ができます。'
     : hasSelection ? '画像をクリックして拡大。名前をクリックして編集できます。'
-    : '画像のチェックを付けると、ZIP保存・削除ができます。';
+    : '画像のチェックを付けると、ZIP保存・削除ができます。');
 }
 
 // 仕様: docs/spec/web-ui-migration.md#画面と操作（読み上げで案内と操作を関連付ける）
@@ -166,9 +144,12 @@ function render(): void {
     select.value = state.devices.some(d => d.ID === previous) ? previous : state.devices.length === 1 ? state.devices[0]!.ID : '';
   }
   renderLogs();
-  el('log-last').textContent = state.logs.at(-1) ?? '撮影や接続の履歴を表示';
-  el('version').textContent = state.version === 'dev' ? '' : state.version;
-  if (state.release && !updateDismissed) {
+  setText('log-last', state.logs.at(-1) ?? '撮影や接続の履歴を表示');
+  setText('version', state.version === 'dev' ? '' : state.version);
+  // 仕様: docs/spec/web-ui-migration.md#保守性と操作の仕上げ（通知の再表示でフォーカスを失わない）
+  const nextReleaseKey = JSON.stringify([state.release, state.version]);
+  if (state.release && !updateDismissed && releaseKey !== nextReleaseKey) {
+    releaseKey = nextReleaseKey;
     el('update').hidden = false;
     el('update').innerHTML = `<span>新しい版 ${escape(state.release.tag_name)} があります（現在 ${escape(state.version)}）</span><button id="open-release">ダウンロードページ</button><button id="dismiss-update" aria-label="更新通知を閉じる">${icon('close')}</button>`;
     el('open-release').onclick = () => { void api().OpenRelease(); };
@@ -223,15 +204,7 @@ function renderGallery(): void {
   el('empty').hidden = visible().length > 0;
   el('empty').querySelector('h2')!.textContent = filter() === 'すべて' ? '撮影した画像がここに並びます' : `${filter()}の画像はありません`;
   el('empty').querySelector('p')!.textContent = filter() === 'すべて' ? '端末をUSBで接続し、手動撮影または自動撮影を始めてください。' : '絞り込みを「すべて」にすると、ほかの画像を表示できます。';
-  el('groups').innerHTML = state.groups.map(g => `
-    <section class="session" data-session="${g.Session.ID}">
-      <header class="session-header"><div><button class="session-name" data-action="rename-session" ${g.Session.ID === 0 ? 'disabled' : ''}>${escape(groupName(g))}${g.Session.ID ? icon('edit') : ''}</button><span>${g.Items.length}枚${g.Session.ID ? ` · ${escape(new Date(g.Session.Started).toLocaleTimeString('ja-JP', { hour: '2-digit', minute: '2-digit' }))}` : ''}</span></div>
-      <div class="session-actions"><button data-action="select-session">${icon('check')}<span>全選択</span></button><button data-action="export-session">${icon('download')}ZIP保存</button><button data-action="delete-session" class="danger-quiet">${icon('trash')}削除</button></div></header>
-      <div class="cards">${g.Items.map(item => `<article class="card" data-file="${escape(item.File)}">
-        <div class="card-image"><button data-action="preview" class="open-image" aria-label="${escape(item.Name || item.File)}を拡大"><img data-file="${escape(item.File)}" alt="${escape(item.Name || item.File)}" decoding="async"></button><label class="card-checkbox"><input type="checkbox" aria-label="${escape(item.Name || item.File)}を選択"></label>${item.Meta.manual ? '<span class="manual-badge">手動</span>' : ''}</div>
-        <div class="card-footer"><button data-action="rename" class="image-name" title="${escape(item.Name || item.File)} — クリックして編集">${escape(item.Name || item.File)}</button>${item.Session ? `<button class="grip" draggable="true" aria-label="ドラッグして並べ替え" title="ドラッグして並べ替え">${icon('grip')}</button>` : ''}</div>
-      </article>`).join('')}</div>
-    </section>`).join('');
+  el('groups').innerHTML = galleryMarkup(state.groups);
   lastFocus = currentFocusTarget(lastFocus);
   currentFocusTarget(active)?.focus({ preventScroll: true });
   for (const img of el('groups').querySelectorAll<HTMLImageElement>('img')) observer.observe(img);
@@ -302,12 +275,13 @@ async function help(index = 0): Promise<void> {
   }).join('');
   if (!el<HTMLDialogElement>('guide').open) showDialog('guide');
 }
+// 仕様: docs/spec/setup-guide.md#windowsの接続サービスと導入案内
 async function diagnose(): Promise<void> {
   el('guide-title').textContent = '接続確認'; el('guide-tabs').hidden = true;
   el('guide-content').textContent = 'USB端末の接続状態を確認しています…';
   if (!el<HTMLDialogElement>('guide').open) showDialog('guide');
   const results = await api().Diagnose();
-  el('guide-content').innerHTML = `<div class="diagnostics">${['iOS', 'Android'].map(os => `<section><h3>${os === 'iOS' ? 'iPhone' : 'Android'}</h3>${results.filter(r => r.Device.OS === os).map(r => `<article><h4>${escape(r.Device.Name || (r.Device.ID ? r.Device.ID.slice(-6) : '未接続'))}</h4><p>${escape(r.Message)}</p>${r.Action ? `<button data-setup="${escape(r.Device.ID)}">${escape(r.Action)}</button>` : ''}</article>`).join('') || '<p>USBで端末を接続してください。</p>'}</section>`).join('')}</div><button id="diagnose-again">${icon('refresh')}状態を更新</button>`;
+  el('guide-content').innerHTML = diagnosticsMarkup(results);
   el('diagnose-again').onclick = () => { void run(diagnose); };
 }
 
@@ -399,6 +373,11 @@ el('diagnose').onclick = el('empty-setup').onclick = () => { void run(diagnose);
 el('help').onclick = () => { void help().catch(showError); };
 el('guide-tabs').onclick = event => { const tab = (event.target as HTMLElement).closest<HTMLElement>('[data-tab]'); if (tab) void help(Number(tab.dataset.tab)).catch(showError); };
 el('guide-content').onclick = event => {
+  // 仕様: docs/spec/setup-guide.md#windowsの接続サービスと導入案内
+  if ((event.target as HTMLElement).closest('[data-apple-devices]')) {
+    void run(() => api().OpenAppleDevices());
+    return;
+  }
   const button = (event.target as HTMLElement).closest<HTMLElement>('[data-setup]');
   if (button) void run(async () => { const result = await api().SetupAction(button.dataset.setup!); await diagnose(); if (result) { const p = document.createElement('p'); p.textContent = result; el('guide-content').append(p); } });
 };

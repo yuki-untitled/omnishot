@@ -11,6 +11,7 @@ Mac Apple Siliconの開発版とUSB接続のiPhone／Androidで、手動撮影�
 - [開発手順](docs/guides/development.md)
 - [ビルド・リリース手順](docs/guides/build.md)
 - [同梱するadb・go-iosの更新と固定](docs/spec/bundled-tools.md)
+- [Windowsのインストーラー・ポータブルZIPのビルド手順](docs/guides/build.md#windows-x64)（実装済み・Windows実機確認待ち）
 - [移行範囲と確認状況](docs/spec/go-native-migration.md)
 
 ## ✨ 主な機能
