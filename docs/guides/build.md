@@ -112,6 +112,8 @@ Finder上のドラッグ操作とIntel版のDMG生成は未確認です。既存
 
 撮影の詳細・完了の重複表示の削除と、Windowsのadb／go-iosの固定保存先への変更を対象とする。[リリースノート](../releases/v2.2.2.md)に変更点と未確認項目を記載した。macOSで`go test ./...`、`go vet -tags production ./...`、TypeScriptの型チェックとビルドが成功した。Windowsのファイアウォールの再表示解消と配布物でのUSB撮影は未確認。
 
+[リリースCI](https://github.com/yuki-untitled/omnishot/actions/runs/50743348485)は3環境の検査・テスト・配布物生成に成功した。下書きから取得した両DMGの整合性、Applicationsリンク、コピー後の厳密な署名、版2.2.2とCPU形式を確認した。実行ファイルの最低OSはApple Silicon版がmacOS 26.0、Intel版が15.0。Windows ZIPの整合性、x64アプリ・起動案内・同梱ツール記録の格納と添付記録との一致を確認した。Apple Silicon版は5秒間の起動継続と終了シグナル後の終了コード0を確認した。実画面の操作・USB撮影、Intel Mac・Windowsの実動作は未確認。
+
 ### v2.2.1の確認記録（2026-12-21）
 
 撮影の判定状態と直近の保存成功の分離表示、Windows用アイコンの角丸化を対象とする。[リリースノート](../releases/v2.2.1.md)に変更点と未確認項目を記載した。Windowsのadb／go-iosのネットワークアクセス許可の問題は未修正。[リリースCI](https://github.com/yuki-untitled/omnishot/actions/runs/50739945173)は3環境の検査・テスト・配布物生成に成功した。下書きから取得した両DMGの整合性、Applicationsリンク、コピー後の厳密な署名、版2.2.1とCPU形式を確認した。実行ファイルの最低OSはApple Silicon版がmacOS 26.0、Intel版が15.0。Windows ZIPの整合性、x64アプリ・起動案内・同梱ツール記録の格納と添付記録との一致を確認した。Apple Silicon版は5秒間の起動継続と終了シグナル後の終了コード0を確認した。実画面の操作・USB撮影、Intel Mac・Windowsの実動作は未確認。
