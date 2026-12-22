@@ -31,11 +31,6 @@ func Run(version string) error {
 		return startupError(err)
 	}
 	defer os.RemoveAll(temp)
-	// 仕様: docs/spec/bugs/LOCAL-053_Windowsで毎回adbのネットワークアクセス許可が表示される.md
-	bin, err := bundle.PrepareTools(temp)
-	if err != nil {
-		return startupError(err)
-	}
 	config, err := device.ConfigDir()
 	if err != nil {
 		return startupError(err)
@@ -44,7 +39,17 @@ func Run(version string) error {
 	if err != nil {
 		return startupError(err)
 	}
-	a := newApp(&device.Manager{Bin: bin, Config: config}, store, temp, version)
+	// 仕様: docs/spec/android-direct-connection.md#配布物
+	manager := &device.Manager{Config: config}
+	if bundle.AndroidDirect {
+		manager.EnableAndroidDirect()
+	} else {
+		manager.Bin, err = bundle.PrepareTools(temp)
+		if err != nil {
+			return startupError(err)
+		}
+	}
+	a := newApp(manager, store, temp, version)
 	defer a.shutdown()
 	assets, err := fs.Sub(frontend.Files, "dist")
 	if err != nil {

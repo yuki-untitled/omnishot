@@ -10,10 +10,10 @@
 | `internal/desktop` | Wails起動、Goとの橋渡し、終了と縮小画像 |
 | `frontend/src`、`frontend/help` | TypeScript画面、配色、アイコン、使い方 |
 | `internal/capture` | 自動／手動撮影、画像比較、撮影判定 |
-| `internal/device` | USB端末検出、adb・go-iosの実行、画面受信 |
+| `internal/device` | USB端末検出、adbの実行、iPhoneとのUSB通信、画面受信 |
 | `internal/library` | PNG・撮影情報、セッション、順序、ZIP |
 | `internal/update` | リリースの確認 |
-| `tools*.go`、`bin` | OS別の外部ツール埋め込みと展開 |
+| `tools*.go` | 旧ADB経路の検証用ビルドで使う、OS別のツール埋め込みと展開 |
 | `assets` | アプリ用アイコン |
 | `cmd/package` | Macの.appとWindowsの.exeの生成 |
 | `cmd/tooldeps`、`internal/tooldeps` | 同梱ツールの更新候補作成・固定版の取得とハッシュ検証 |
@@ -27,15 +27,14 @@
 
 ```sh
 go mod tidy
-go run ./cmd/tooldeps sync
 npm --prefix frontend ci
 npm --prefix frontend run build
 go run -tags production ./cmd/omnishot
 ```
 
-Wailsの専用ウィンドウを開き、同梱した画面をOSのWebViewで表示します。外部ブラウザを開く必要はありません。iOS自動撮影時だけgo-iosの画面ストリーム（localhost:3333）を使用します。他のプロセスが3333番ポートを使用中の場合はエラーを表示します。
+Wailsの専用ウィンドウを開き、同梱した画面をOSのWebViewで表示します。外部ブラウザを開く必要はありません。iPhoneの撮影用接続は撮影操作に合わせてアプリが開閉します。[iPhoneのUSB接続仕様](../spec/ios-usb-integration.md)
 
-`go run -tags production ./cmd/omnishot` は配置済みの `bin` を埋め込みます。版を更新した後は `sync` を実行してください。配布用の `cmd/package` は固定版の準備を自動実行します。更新コマンドとオフライン利用は[ビルド手順](build.md#同梱ツールの更新)を参照してください。
+`go run -tags production ./cmd/omnishot` は `bin` ディレクトリなしで起動できます。旧ADB経路の再現には `go run ./cmd/package -with-adb` を使います。固定版の取得とオフライン利用は[ビルド手順](build.md#同梱ツールの更新)を参照してください。
 
 ## 確認
 

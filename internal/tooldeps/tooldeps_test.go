@@ -32,7 +32,7 @@ func fixtureZIP(t *testing.T, files map[string]string) []byte {
 func TestOfflineCacheRejectsMissingAndTamperedArchives(t *testing.T) {
 	t.Chdir(t.TempDir())
 	b := fixtureZIP(t, map[string]string{"ios": "tool"})
-	a := Archive{ID: "go-ios-mac", SHA256: digest(b)}
+	a := Archive{ID: "adb-mac", SHA256: digest(b)}
 	if _, err := archiveBytes(a, true); err == nil {
 		t.Fatal("missing offline cache accepted")
 	}
@@ -126,11 +126,11 @@ func TestSyncChecksAllArchivesBeforeReplacingTools(t *testing.T) {
 	if err := Sync("all", true); err != nil {
 		t.Fatal(err)
 	}
-	got, err := os.ReadFile("bin/win/wintun.dll")
+	got, err := os.ReadFile("bin/win/AdbWinApi.dll")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if string(got) != "fixture-wintun/bin/amd64/wintun.dll" {
+	if string(got) != "fixture-platform-tools/AdbWinApi.dll" {
 		t.Fatal("wrong tool extracted")
 	}
 }

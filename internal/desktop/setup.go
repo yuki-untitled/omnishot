@@ -38,7 +38,11 @@ func (a *App) SetupAction(id string) (string, error) {
 	}
 	message := "設定にデベロッパモードの項目を表示します。パスコードのないiPhoneでは、開発者モードが有効になり、自動的に再起動する場合があります。続けますか？"
 	if selected.OS == "Android" {
-		message = "adbサーバーを再起動します。Android Studioなど、他のツールと端末の接続も一時的に切れます。続けますか？"
+		// 仕様: docs/spec/setup-guide.md#android-の項目
+		message, err = a.manager.AndroidAuthorizationMessage(a.ctx)
+		if err != nil {
+			return "", err
+		}
 	}
 	choice, err := wr.MessageDialog(a.runtime, wr.MessageDialogOptions{Type: wr.QuestionDialog, Title: "接続設定", Message: message, Buttons: []string{"キャンセル", "続ける"}, DefaultButton: "キャンセル", CancelButton: "キャンセル"})
 	if err != nil || choice != "続ける" {

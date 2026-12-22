@@ -104,7 +104,7 @@ END
 
 // Create writes only setup and portable artifacts; the bare exe stays a build intermediate.
 // 仕様: docs/spec/windows-distribution.md#実現内容what
-func Create(root, version string) error {
+func Create(root, dist, version string, bundleADB bool) error {
 	numeric, err := numericVersion(version)
 	if err != nil {
 		return err
@@ -117,19 +117,37 @@ func Create(root, version string) error {
 	if err != nil {
 		return err
 	}
-	dist := filepath.Join(root, "dist")
+	dist = filepath.Join(root, dist)
 	base := "OmniShot-windows-x64"
 	if version != "dev" {
 		base = "OmniShot-v" + numeric + "-windows-x64"
 	}
-	if err := run(compiler, "/DSourceDir="+dist, "/DAppVersion="+version, "/DNumericVersion="+numeric+".0", "/O"+dist, "/F"+base+"-setup", filepath.Join(root, "packaging", "windows", "installer.iss")); err != nil {
+	args := []string{"/DSourceDir=" + dist, "/DAppVersion=" + version, "/DNumericVersion=" + numeric + ".0", "/O" + dist, "/F" + base + "-setup"}
+	files := portableFiles(root, dist)
+	if bundleADB {
+		args = append(args, "/DBundleADB=1")
+		files = append(files, archiveFile{filepath.Join(dist, "tool-dependencies.json"), "tool-dependencies.json"})
+	}
+	args = append(args, filepath.Join(root, "packaging", "windows", "installer.iss"))
+	if err := run(compiler, args...); err != nil {
 		return fmt.Errorf("Windows installer: %w", err)
 	}
-	return portableZIP(filepath.Join(dist, base+"-portable.zip"), []archiveFile{
+	return portableZIP(filepath.Join(dist, base+"-portable.zip"), files)
+}
+
+// CreateVerificationZIP packages the development build for USB testing.
+// 仕様: docs/spec/windows-distribution.md#adb非同梱の検証版
+func CreateVerificationZIP(root, dist string) (string, error) {
+	output := filepath.Join(dist, "OmniShot-windows-x64-no-adb-portable.zip")
+	return output, portableZIP(output, portableFiles(root, dist))
+}
+
+func portableFiles(root, dist string) []archiveFile {
+	return []archiveFile{
 		{filepath.Join(dist, "OmniShot.exe"), "OmniShot.exe"},
-		{filepath.Join(dist, "tool-dependencies.json"), "tool-dependencies.json"},
+		{filepath.Join(dist, "go-ios-LICENSE.txt"), "go-ios-LICENSE.txt"},
 		{filepath.Join(root, "packaging", "windows", "README.txt"), "README.txt"},
-	})
+	}
 }
 
 func findInnoSetup() (string, error) {

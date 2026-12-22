@@ -2,26 +2,6 @@
   "schema": 1,
   "archives": [
     {
-      "id": "go-ios-mac",
-      "platform": "mac",
-      "version": "v1.3.2",
-      "url": "https://github.com/danielpaulus/go-ios/releases/download/v1.3.2/go-ios-mac.zip",
-      "sha256": "100f225bfdd039081bcbdaf45029df3e67032673f3e0ca1fa3c050898c230c57",
-      "files": {
-        "ios": "go-ios"
-      }
-    },
-    {
-      "id": "go-ios-win",
-      "platform": "win",
-      "version": "v1.3.2",
-      "url": "https://github.com/danielpaulus/go-ios/releases/download/v1.3.2/go-ios-win.zip",
-      "sha256": "939c6bcaafed183a92afb9f79cc11b1f935fa6389bfc94d3902e3f52c4dff3fe",
-      "files": {
-        "ios.exe": "go-ios.exe"
-      }
-    },
-    {
       "id": "adb-mac",
       "platform": "mac",
       "version": "37.0.3",
@@ -43,17 +23,6 @@
         "platform-tools/AdbWinUsbApi.dll": "AdbWinUsbApi.dll",
         "platform-tools/NOTICE.txt": "adb-NOTICE.txt",
         "platform-tools/adb.exe": "adb.exe"
-      }
-    },
-    {
-      "id": "wintun-win",
-      "platform": "win",
-      "version": "0.14.1",
-      "url": "https://www.wintun.net/builds/wintun-0.14.1.zip",
-      "sha256": "07c256185d6ee3652e09fa55c0b673e2624b565e02c4b9091c79ca7d2f24ef51",
-      "files": {
-        "wintun/LICENSE.txt": "wintun-LICENSE.txt",
-        "wintun/bin/amd64/wintun.dll": "wintun.dll"
       }
     }
   ]

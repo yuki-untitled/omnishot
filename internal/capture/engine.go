@@ -283,10 +283,7 @@ func (e *Engine) run(ctx context.Context, d device.Device) error {
 		// 仕様: docs/spec/web-ui-migration.md#撮影の進捗と完了
 		e.setProgress("reconnecting", 0, 0)
 		e.Log(fmt.Sprintf("接続が切れました。再接続しています (%d/2): %v", retries, err))
-		if !wait(ctx, 1500*time.Millisecond) {
-			return nil
-		}
-		current, resolveErr := e.Manager.ResolveSelected(ctx, d)
+		current, resolveErr := e.resolveReconnect(ctx, d)
 		if resolveErr != nil {
 			if ctx.Err() != nil {
 				return nil
@@ -300,6 +297,24 @@ func (e *Engine) run(ctx context.Context, d device.Device) error {
 		e.mu.Unlock()
 	}
 	return nil
+}
+
+// 仕様: docs/spec/ios-usb-integration.md#実現内容what
+func (e *Engine) resolveReconnect(ctx context.Context, d device.Device) (device.Device, error) {
+	if d.OS == "iOS" {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, 15*time.Second)
+		defer cancel()
+	}
+	for {
+		if !wait(ctx, 1500*time.Millisecond) {
+			return device.Device{}, device.ErrDisconnected
+		}
+		current, err := e.Manager.ResolveSelected(ctx, d)
+		if err == nil || d.OS != "iOS" || ctx.Err() != nil {
+			return current, err
+		}
+	}
 }
 
 // 仕様: docs/spec/go-native-migration.md#受入基準 — 同じ画像列で撮影条件を検証する。

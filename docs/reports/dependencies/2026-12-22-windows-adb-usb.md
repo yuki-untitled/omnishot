@@ -4,7 +4,7 @@
 
 ## 結論
 
-**実現できる見込み。実機では未確認。** Windows標準のWinUSBを呼び出せば、`adb.exe` と `AdbWinApi.dll`・`AdbWinUsbApi.dll` を使わずにADBの端末と通信できる構成になる。
+**Windows x64の検証版に組み込み済み。先行版の実機確認ではAndroid端末を認識しなかった。** Windows標準のWinUSBを使うUSB直接接続を、OmniShotの端末一覧・許可・撮影に組み込んだ。起動済みのADBサーバーがある場合は、そのサーバーを使う。
 
 ## 一次資料で確認したこと
 
@@ -21,7 +21,18 @@
 
 `build/experiments/android-usb-direct/usb_windows.go`（Git除外対象）。認証と取得の手順はmacOSと共通。`usbadb-windows.exe`（x64）のビルドと静的検査に成功した。**Windowsでは一度も実行していない。**
 
-## 実機で確認すること
+## アプリへの組み込み後のビルド確認
+
+- macOS上で `bin` のないソースからWindows x64のアプリをビルドし、`OmniShot-windows-x64-no-adb-portable.zip` を生成した。ZIPの整合性、exeのx64 GUI形式、アイコン・製品情報・マニフェストの埋め込みを確認した。
+- 同じWindows x64向けの条件で、exeのサイズはADB同梱ありの28,151,296バイトから、非同梱の18,149,888バイトへ35.5%減った。非同梱ZIPは7,472,014バイト。exeに `adb.exe`、2つのadb DLL、adbの通知文書が含まれていないことを照合した。
+- Windows上での検証版の生成、Android端末の認証、手動・動的・静的撮影とUSB抜き差しの成功は未確認。アプリの確認手順は [Windows x64のビルドガイド](../../guides/build.md#windows-x64) を参照。
+
+## Windows実機の報告と対応（2026-12-23）
+
+- ADB非同梱の先行版ではAndroid端末が一覧に出ず、端末側の許可ダイアログも表示されなかった。
+- ADBサーバーへの接続を拒否された場合に、Windows固有の接続拒否を判定できず、USB直接接続に進まない不具合を修正した。先行版を試した時点でサーバーが起動していたかは未確認。修正候補で端末の認識と、セットアップ画面で許可を要求した際の動作を再確認する。
+
+## 試作を単体で確認する場合
 
 USBデバッグを許可済みの端末を1台接続し、OmniShotやAndroid Studioを終了して `adb kill-server` を実行した後、コマンドプロンプトで次を実行する。`%USERPROFILE%\.android\adbkey` を署名に使う。
 
@@ -44,5 +55,5 @@ usbadb-windows.exe -test.run TestLiveUSBInUse -test.v
 
 ## 未確認
 
-- 上記の実機確認すべて。特に、サーバー使用中の判定（アクセス拒否になる想定）。
+- 修正候補での端末認識、許可、撮影、USB抜き差しと、ADBサーバーが先に端末を使用している場合の判定。
 - メーカー製ドライバーごとの対応。

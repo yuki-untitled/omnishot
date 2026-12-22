@@ -30,11 +30,6 @@ jobs:
         with:
           go-version-file: go.mod
           cache: true
-      # 仕様: docs/spec/bundled-tools.md（ハッシュを固定した取得物の再利用）
-      - uses: actions/cache@v5
-        with:
-          path: .cache/tooldeps
-          key: bundled-tools-${{ runner.os }}-${{ hashFiles('tool-dependencies.json') }}
       - name: Check Go and C toolchain
         shell: bash
         run: |
@@ -66,5 +61,4 @@ jobs:
             OmniShot-*.dmg
             OmniShot-*-setup.exe
             OmniShot-*-portable.zip
-            dist/tool-dependencies.json
           if-no-files-found: error

@@ -1,6 +1,6 @@
 module github.com/yuki-untitled/omnishot
 
-go 1.25.0
+go 1.26.0
 
 // 仕様: docs/spec/mac-distribution.md#受入基準（DMGレイアウトと背景描画）
 require (
@@ -8,11 +8,37 @@ require (
 	golang.org/x/image v0.41.0
 )
 
-require github.com/wailsapp/wails/v2 v2.17.0
+require (
+	github.com/Masterminds/semver v1.5.0
+	github.com/wailsapp/wails/v2 v2.17.0
+)
+
+require (
+	github.com/cenkalti/backoff v2.2.1+incompatible // indirect
+	github.com/google/btree v1.1.2 // indirect
+	github.com/grandcat/zeroconf v1.0.0 // indirect
+	github.com/miekg/dns v1.1.57 // indirect
+	github.com/pierrec/lz4 v2.6.1+incompatible // indirect
+	github.com/quic-go/quic-go v0.59.1 // indirect
+	github.com/songgao/water v0.0.0-20200317203138-2b4b6d7c09d8 // indirect
+	github.com/tadglines/go-pkgs v0.0.0-20210623144937-b983b20f54f9 // indirect
+	github.com/vishvananda/netlink v1.3.1 // indirect
+	github.com/vishvananda/netns v0.0.5 // indirect
+	go.mozilla.org/pkcs7 v0.9.0 // indirect
+	golang.org/x/exp v0.0.0-20230725093048-515e97ebf090 // indirect
+	golang.org/x/mod v0.37.0 // indirect
+	golang.org/x/sync v0.21.0 // indirect
+	golang.org/x/time v0.15.0 // indirect
+	golang.org/x/tools v0.47.0 // indirect
+	golang.zx2c4.com/wintun v0.0.0-20230126152724-0fa3db229ce2 // indirect
+	gvisor.dev/gvisor v0.0.0-20240405191320-0878b34101b5 // indirect
+	software.sslmate.com/src/go-pkcs12 v0.7.2 // indirect
+)
 
 require (
 	git.sr.ht/~jackmordaunt/go-toast/v2 v2.0.3 // indirect
 	github.com/bep/debounce v1.2.1 // indirect
+	github.com/danielpaulus/go-ios v1.3.2
 	github.com/gabriel-vasile/mimetype v1.4.16 // indirect
 	github.com/go-ole/go-ole v1.3.0 // indirect
 	github.com/godbus/dbus/v5 v5.1.0 // indirect
@@ -37,7 +63,7 @@ require (
 	github.com/wailsapp/go-webview2 v1.0.22 // indirect
 	golang.org/x/crypto v0.53.0 // indirect
 	golang.org/x/net v0.56.0 // indirect
-	golang.org/x/sys v0.46.0 // indirect
+	golang.org/x/sys v0.46.0
 	golang.org/x/text v0.39.0 // indirect
 	howett.net/plist v1.0.2-0.20250314012144-ee69052608d9 // indirect
 )

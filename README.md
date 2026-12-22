@@ -4,13 +4,13 @@ OmniShot は、iOS および Android 端末の画面変化を検知し、自動�
 
 ## アプリ構成
 
-v2.1.0はGoの撮影・USB処理と、Wails＋TypeScriptの画面で構築します。OSのWebViewを使い、画面・案内・adb・go-iosをアプリへ同梱します。PythonとNode.jsの実行環境は利用者に要求しません。Mac版はDMGからApplicationsへドラッグしてインストールできます。[リリースノート](docs/releases/v2.1.0.md)と[UI移行仕様](docs/spec/web-ui-migration.md)を参照してください。
+撮影・USB処理はGo、画面はWailsとTypeScriptで構築しています。OSのWebViewを使い、画面と案内をアプリへ同梱します。正式版ではadbとgo-iosの実行ファイルを同梱せず、AndroidとiPhoneのUSB接続をアプリで扱います。PythonとNode.jsの実行環境は利用者に要求しません。Mac版はDMGからApplicationsへドラッグしてインストールできます。[UI移行仕様](docs/spec/web-ui-migration.md)
 
 Mac Apple Siliconの開発版とUSB接続のiPhone／Androidで、手動撮影・動的自動撮影・停止を確認済みです。Windows・Intel Macの実動作、および配布物による全項目の受入確認は未完了です。検証したscrcpy方式は採用せず、Android自動撮影には原寸の可逆圧縮転送を使用します。
 
 - [開発手順](docs/guides/development.md)
 - [ビルド・リリース手順](docs/guides/build.md)
-- [同梱するadb・go-iosの更新と固定](docs/spec/bundled-tools.md)
+- [開発用adb同梱ビルドの管理](docs/spec/bundled-tools.md)
 - [Windowsのインストーラー・ポータブルZIPのビルド手順](docs/guides/build.md#windows-x64)（実装済み・Windows実機確認待ち）
 - [移行範囲と確認状況](docs/spec/go-native-migration.md)
 
@@ -44,4 +44,4 @@ Mac Apple Siliconの開発版とUSB接続のiPhone／Androidで、手動撮影�
 * [docs/guides/build.md](docs/guides/build.md) — Mac / Windows 向けパッケージ化（ビルド）・リリース手順
 
 ## ⚖️ 免責事項 / ライセンス
-本アプリケーションに含まれる `adb` および `go-ios` バイナリの著作権は、それぞれのオープンソースプロジェクトのライセンスに準拠します。
+iPhoneの接続に使うgo-iosライブラリのライセンスを配布物に含めます。[go-iosのライセンス](third-party/go-ios-LICENSE.txt)

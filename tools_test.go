@@ -33,10 +33,10 @@ func TestToolsDirectoryAcrossSessions(t *testing.T) {
 
 func TestToolsReuseAndRepair(t *testing.T) {
 	source := fstest.MapFS{
-		"bin/adb.exe":       {Data: []byte("bundled adb")},
-		"bin/go-ios.exe":    {Data: []byte("bundled go-ios")},
-		"bin/wintun.dll":    {Data: []byte("bundled wintun")},
-		"bin/AdbWinApi.dll": {Data: []byte("bundled adb dll")},
+		"bin/adb.exe":          {Data: []byte("bundled adb")},
+		"bin/AdbWinUsbApi.dll": {Data: []byte("bundled USB dll")},
+		"bin/adb-NOTICE.txt":   {Data: []byte("bundled adb notice")},
+		"bin/AdbWinApi.dll":    {Data: []byte("bundled adb dll")},
 	}
 	dir := filepath.Join(t.TempDir(), "OmniShot", "tools")
 	if err := extractTools(dir, source, "bin"); err != nil {
@@ -61,10 +61,10 @@ func TestToolsReuseAndRepair(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "adb.exe"), []byte("corrupt"), 0700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Remove(filepath.Join(dir, "go-ios.exe")); err != nil {
+	if err := os.Remove(filepath.Join(dir, "AdbWinUsbApi.dll")); err != nil {
 		t.Fatal(err)
 	}
-	source["bin/wintun.dll"].Data = []byte("updated wintun")
+	source["bin/adb-NOTICE.txt"].Data = []byte("updated adb notice")
 	if err := extractTools(dir, source, "bin"); err != nil {
 		t.Fatal(err)
 	}

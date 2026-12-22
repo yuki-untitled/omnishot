@@ -1,4 +1,5 @@
 build/
+/bin/
 dist/
 .cache/tooldeps/
 .DS_Store

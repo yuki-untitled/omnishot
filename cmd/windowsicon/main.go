@@ -11,6 +11,8 @@ import (
 	"image/png"
 	"math"
 	"os"
+
+	"golang.org/x/image/draw"
 )
 
 func main() {
@@ -29,8 +31,8 @@ func generate() error {
 	if len(source) < 8 || string(source[:4]) != "icns" || int(binary.BigEndian.Uint32(source[4:8])) != len(source) {
 		return fmt.Errorf("invalid ICNS header")
 	}
-	sizes := []int{32, 64, 128, 256}
-	images := make(map[int][]byte)
+	sizes := []int{16, 32, 64, 128, 256}
+	sourceImages := make(map[int]image.Image)
 	for offset := 8; offset < len(source); {
 		if len(source)-offset < 8 {
 			return fmt.Errorf("truncated ICNS chunk")
@@ -53,17 +55,28 @@ func generate() error {
 				if err != nil {
 					return err
 				}
-				var encoded bytes.Buffer
-				if err := png.Encode(&encoded, rounded(img)); err != nil {
-					return err
-				}
-				images[size] = encoded.Bytes()
+				sourceImages[size] = img
 			}
 		}
 		offset += length
 	}
-	if len(images) != len(sizes) {
-		return fmt.Errorf("missing required icon sizes")
+	// Older ICNS files can store the smallest size as a legacy bitmap.
+	if small, next := sourceImages[16], sourceImages[32]; small == nil && next != nil {
+		scaled := image.NewNRGBA(image.Rect(0, 0, 16, 16))
+		draw.CatmullRom.Scale(scaled, scaled.Bounds(), next, next.Bounds(), draw.Src, nil)
+		sourceImages[16] = scaled
+	}
+	images := make(map[int][]byte, len(sizes))
+	for _, size := range sizes {
+		img := sourceImages[size]
+		if img == nil {
+			return fmt.Errorf("missing %dpx icon", size)
+		}
+		var encoded bytes.Buffer
+		if err := png.Encode(&encoded, rounded(img)); err != nil {
+			return err
+		}
+		images[size] = encoded.Bytes()
 	}
 	header := make([]byte, 6+16*len(sizes))
 	binary.LittleEndian.PutUint16(header[2:4], 1)

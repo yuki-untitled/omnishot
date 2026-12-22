@@ -26,7 +26,15 @@ Name: "japanese"; MessagesFile: "compiler:Languages\Japanese.isl"
 
 [Files]
 Source: "{#SourceDir}\OmniShot.exe"; DestDir: "{app}"; Flags: ignoreversion
+#ifdef BundleADB
 Source: "{#SourceDir}\tool-dependencies.json"; DestDir: "{app}"; Flags: ignoreversion
+#endif
+Source: "{#SourceDir}\go-ios-LICENSE.txt"; DestDir: "{app}"; Flags: ignoreversion
+
+#ifndef BundleADB
+[InstallDelete]
+Type: files; Name: "{app}\tool-dependencies.json"
+#endif
 
 [Icons]
 Name: "{userprograms}\OmniShot"; Filename: "{app}\OmniShot.exe"; WorkingDir: "{app}"

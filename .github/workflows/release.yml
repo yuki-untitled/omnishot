@@ -15,8 +15,10 @@ jobs:
         include:
           - runner: macos-latest
             label: mac-arm64
+            macos_target: '26.0'
           - runner: macos-15-intel
             label: mac-x64
+            macos_target: '15.0'
           - runner: windows-latest
             label: windows-x64
     runs-on: ${{ matrix.runner }}
@@ -33,11 +35,6 @@ jobs:
         with:
           go-version-file: go.mod
           cache: true
-      # 仕様: docs/spec/bundled-tools.md（固定した取得物を毎回ハッシュ検証する）
-      - uses: actions/cache@v5
-        with:
-          path: .cache/tooldeps
-          key: bundled-tools-${{ runner.os }}-${{ hashFiles('tool-dependencies.json') }}
       - name: Check Go and C toolchain
         shell: bash
         run: |
@@ -45,33 +42,43 @@ jobs:
           gcc --version
       - name: Resolve modules
         run: go mod download
+      # 仕様: docs/spec/android-direct-connection.md#配布物
       - name: Vet
-        run: go vet ./...
+        run: go vet -tags production ./...
       - name: Test
-        run: go test ./...
+        run: go test -tags production ./...
+      # 仕様: docs/spec/mac-distribution.md#受入基準
       - name: Build tagged application
         env:
           OMNISHOT_VERSION: ${{ github.ref_name }}
+          MACOS_TARGET: ${{ matrix.macos_target }}
         shell: bash
-        run: go run ./cmd/package -version "$OMNISHOT_VERSION"
+        run: |
+          if [ -n "$MACOS_TARGET" ]; then
+            export CGO_CFLAGS="-O2 -g -mmacosx-version-min=$MACOS_TARGET"
+            export CGO_LDFLAGS="-O2 -g -mmacosx-version-min=$MACOS_TARGET"
+          fi
+          go run ./cmd/package -version "$OMNISHOT_VERSION"
+          if [ -n "$MACOS_TARGET" ]; then
+            min_os="$(xcrun vtool -show-build dist/no-adb/OmniShot.app/Contents/MacOS/OmniShot | awk '$1 == "minos" {print $2}')"
+            if [ "$min_os" != "$MACOS_TARGET" ]; then
+              echo "Expected minimum macOS $MACOS_TARGET, got $min_os" >&2
+              exit 1
+            fi
+          fi
       # 仕様: docs/spec/mac-distribution.md#受入基準
       - name: Create Mac disk image
         if: runner.os == 'macOS'
         env:
           OMNISHOT_VERSION: ${{ github.ref_name }}
-        run: go run ./cmd/dmg -output "OmniShot-${OMNISHOT_VERSION}-${{ matrix.label }}.dmg"
+        run: go run ./cmd/dmg -app dist/no-adb/OmniShot.app -output "OmniShot-${OMNISHOT_VERSION}-${{ matrix.label }}.dmg"
       # 仕様: docs/spec/windows-distribution.md（単体exeは配布しない）
       - name: Stage Windows distributions
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          Copy-Item dist/OmniShot-*-setup.exe .
-          Copy-Item dist/OmniShot-*-portable.zip .
-      - name: Name tool record
-        env:
-          OMNISHOT_VERSION: ${{ github.ref_name }}
-        shell: bash
-        run: cp dist/tool-dependencies.json "OmniShot-${OMNISHOT_VERSION}-${{ matrix.label }}-tools.json"
+          Copy-Item dist/no-adb/OmniShot-*-setup.exe .
+          Copy-Item dist/no-adb/OmniShot-*-portable.zip .
       - uses: actions/upload-artifact@v7
         with:
           name: ${{ matrix.label }}
@@ -79,7 +86,6 @@ jobs:
             OmniShot-*.dmg
             OmniShot-*-setup.exe
             OmniShot-*-portable.zip
-            OmniShot-*-tools.json
           if-no-files-found: error
   release:
     needs: build

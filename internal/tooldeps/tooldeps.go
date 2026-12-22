@@ -86,10 +86,10 @@ func atomicWrite(path string, b []byte, mode os.FileMode) error {
 }
 
 func validate(m Manifest) error {
-	if m.Schema != 1 || len(m.Archives) != 5 {
+	if m.Schema != 1 || len(m.Archives) != 2 {
 		return fmt.Errorf("invalid tool manifest schema or archive count")
 	}
-	required := map[string]bool{"adb-mac": false, "adb-win": false, "go-ios-mac": false, "go-ios-win": false, "wintun-win": false}
+	required := map[string]bool{"adb-mac": false, "adb-win": false}
 	targets := map[string]bool{}
 	for _, a := range m.Archives {
 		seen, exists := required[a.ID]
@@ -119,7 +119,7 @@ func validate(m Manifest) error {
 			targets[key] = true
 		}
 	}
-	for _, name := range []string{"mac/adb", "mac/go-ios", "win/adb.exe", "win/AdbWinApi.dll", "win/AdbWinUsbApi.dll", "win/go-ios.exe", "win/wintun.dll"} {
+	for _, name := range []string{"mac/adb", "mac/adb-NOTICE.txt", "win/adb.exe", "win/AdbWinApi.dll", "win/AdbWinUsbApi.dll", "win/adb-NOTICE.txt"} {
 		if !targets[name] {
 			return fmt.Errorf("missing required tool: %s", name)
 		}
@@ -237,47 +237,7 @@ func Sync(platform string, offline bool) error {
 
 // Update resolves official stable releases and records candidates; it does not certify devices.
 func Update() error {
-	b, err := fetch("https://api.github.com/repos/danielpaulus/go-ios/releases/latest")
-	if err != nil {
-		return err
-	}
-	var release struct {
-		Tag        string `json:"tag_name"`
-		Draft      bool   `json:"draft"`
-		Prerelease bool   `json:"prerelease"`
-		Assets     []struct {
-			Name   string `json:"name"`
-			URL    string `json:"browser_download_url"`
-			Digest string `json:"digest"`
-		} `json:"assets"`
-	}
-	if err = json.Unmarshal(b, &release); err != nil {
-		return err
-	}
-	if release.Draft || release.Prerelease || release.Tag == "" {
-		return fmt.Errorf("go-ios release is not stable")
-	}
 	m := Manifest{Schema: 1}
-	expected := map[string]string{}
-	for _, p := range []string{"mac", "win"} {
-		assetName := "go-ios-" + p + ".zip"
-		for _, asset := range release.Assets {
-			if asset.Name != assetName {
-				continue
-			}
-			src, dst := "ios", "go-ios"
-			if p == "win" {
-				src += ".exe"
-				dst += ".exe"
-			}
-			a := Archive{ID: "go-ios-" + p, Platform: p, Version: release.Tag, URL: asset.URL, Files: map[string]string{src: dst}}
-			m.Archives = append(m.Archives, a)
-			expected[a.ID] = asset.Digest
-		}
-	}
-	if len(m.Archives) != 2 {
-		return fmt.Errorf("go-ios Mac or Windows release asset missing")
-	}
 	for _, p := range []string{"mac", "win"} {
 		osName := "darwin"
 		files := map[string]string{"platform-tools/adb": "adb", "platform-tools/NOTICE.txt": "adb-NOTICE.txt"}
@@ -287,7 +247,6 @@ func Update() error {
 		}
 		m.Archives = append(m.Archives, Archive{ID: "adb-" + p, Platform: p, URL: "https://dl.google.com/android/repository/platform-tools-latest-" + osName + ".zip", Files: files})
 	}
-	m.Archives = append(m.Archives, Archive{ID: "wintun-win", Platform: "win", Version: "0.14.1", URL: "https://www.wintun.net/builds/wintun-0.14.1.zip", SHA256: "07c256185d6ee3652e09fa55c0b673e2624b565e02c4b9091c79ca7d2f24ef51", Files: map[string]string{"wintun/bin/amd64/wintun.dll": "wintun.dll", "wintun/LICENSE.txt": "wintun-LICENSE.txt"}})
 	adbVersion := ""
 	for i := range m.Archives {
 		a := &m.Archives[i]
@@ -296,12 +255,6 @@ func Update() error {
 			return err
 		}
 		hash := digest(b)
-		if a.SHA256 != "" && a.SHA256 != hash {
-			return fmt.Errorf("SHA-256 mismatch: %s", a.ID)
-		}
-		if d := expected[a.ID]; d != "" && d != "sha256:"+hash {
-			return fmt.Errorf("release digest mismatch: %s", a.ID)
-		}
 		a.SHA256 = hash
 		if strings.HasPrefix(a.ID, "adb-") {
 			props, err := entries(b, map[string]string{"platform-tools/source.properties": "properties"})
@@ -342,7 +295,7 @@ func Update() error {
 	if err := validate(m); err != nil {
 		return err
 	}
-	b, err = json.MarshalIndent(m, "", "  ")
+	b, err := json.MarshalIndent(m, "", "  ")
 	if err != nil {
 		return err
 	}

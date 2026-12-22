@@ -169,7 +169,7 @@ func TestLiveAndroidBreakdown(t *testing.T) {
 				callCtx, done := context.WithTimeout(ctx, 10*time.Second)
 				out := &timedScreenOutput{}
 				start := time.Now()
-				cmd := m.command(callCtx, "adb", false, args...)
+				cmd := m.command(callCtx, "adb", args...)
 				cmd.Stdout = out
 				var stderr bytes.Buffer
 				cmd.Stderr = &stderr

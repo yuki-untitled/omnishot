@@ -2,58 +2,24 @@
 package device
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"image"
-	"image/jpeg"
-	"io"
 	"testing"
 	"time"
 )
 
 // 仕様: docs/spec/bugs/LOCAL-017_ストリーム接続の一時的な切断で自動撮影全体が停止する.md#iphoneで有効な画像の受信が停止した場合
-func TestIOSFrameTimeoutDespiteInvalidJPEG(t *testing.T) {
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+func TestIOSFrameTimeoutDespiteInvalidImages(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 80*time.Millisecond)
 	defer cancel()
-	readCtx, stop := context.WithCancelCause(ctx)
-	defer stop(nil)
-	r, w := io.Pipe()
-	defer w.Close()
-	defer r.Close()
-	unblock := context.AfterFunc(readCtx, func() { _ = r.Close() })
-	defer unblock()
-	var s Stream
-	result := make(chan error, 1)
-	go func() {
-		result <- readIOSFrames(readCtx, r, &s, 80*time.Millisecond, func() { stop(errIOSFrameStalled) })
-	}()
-	var valid bytes.Buffer
-	if err := jpeg.Encode(&valid, image.NewGray(image.Rect(0, 0, 8, 8)), nil); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := w.Write(valid.Bytes()); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := s.WaitLatest(ctx, 0); err != nil {
-		t.Fatal(err)
-	}
-	go func() {
-		ticker := time.NewTicker(5 * time.Millisecond)
-		defer ticker.Stop()
-		for range ticker.C {
-			if _, err := w.Write([]byte{0xff, 0xd8, 0, 0xff, 0xd9}); err != nil {
-				return
-			}
-		}
-	}()
-	select {
-	case err := <-result:
-		if !errors.Is(err, errIOSFrameStalled) {
-			t.Fatalf("readIOSFrames: %v", err)
-		}
-	case <-ctx.Done():
-		t.Fatal("invalid data kept the image stream alive")
+	attempts := 0
+	img, err := receiveIOSFrame(ctx, func(context.Context) ([]byte, error) {
+		attempts++
+		return []byte{0xff, 0xd8, 0, 0xff, 0xd9}, nil
+	})
+	if !errors.Is(err, context.DeadlineExceeded) || img != nil || attempts < 2 {
+		t.Fatalf("invalid responses: img=%v err=%v attempts=%d", img, err, attempts)
 	}
 }
 

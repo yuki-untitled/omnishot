@@ -2,41 +2,35 @@
 package device
 
 import (
-	"bufio"
-	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
-	"fmt"
 	"runtime"
 	"strings"
 	"time"
+
+	"github.com/yuki-untitled/omnishot/internal/device/iosusb"
 )
 
-func jsonLines(data []byte, fn func(map[string]json.RawMessage)) {
-	scanner := bufio.NewScanner(bytes.NewReader(data))
-	scanner.Buffer(make([]byte, 4096), 4<<20)
-	for scanner.Scan() {
-		var obj map[string]json.RawMessage
-		if json.Unmarshal(scanner.Bytes(), &obj) == nil {
-			fn(obj)
-		}
-	}
-}
-func jsonString(obj map[string]json.RawMessage, key string) string {
-	var s string
-	json.Unmarshal(obj[key], &s)
-	return s
-}
+// 仕様: docs/spec/device-selection.md#実現内容what
+var ErrDisconnected = errors.New("選択した端末が接続されていません。ケーブルを確認してください")
+
+// 仕様: docs/spec/android-direct-connection.md#接続方法の選択
 func (m *Manager) Android(ctx context.Context, all bool) []Device {
-	stderr, err := m.startADBServer(ctx)
-	if err != nil {
-		if m.Log != nil {
-			m.Log("adbサーバーを起動できません: " + stderr + " " + err.Error())
+	var stderr string
+	if m.androidDirect == nil {
+		var err error
+		stderr, err = m.startADBServer(ctx)
+		if err != nil {
+			if m.Log != nil {
+				m.Log("adbサーバーを起動できません: " + stderr + " " + err.Error())
+			}
+			return nil
 		}
-		return nil
 	}
-	out, _, _ := m.ADB(ctx, 5*time.Second, "devices", "-l")
+	out, _, err := m.ADB(ctx, 5*time.Second, "devices", "-l")
+	if err != nil && m.androidDirect != nil && m.Log != nil && ctx.Err() == nil {
+		m.Log("Android端末を確認できません。USBケーブルと端末のUSBデバッグ設定を確認してください: " + err.Error())
+	}
 	parse := func(out []byte) []Device {
 		result := []Device{}
 		for _, line := range strings.Split(string(out), "\n") {
@@ -93,36 +87,18 @@ func (m *Manager) IOSDevices(ctx context.Context) []Device {
 
 // 仕様: docs/spec/device-selection.md#実現内容what
 func (m *Manager) iosDevices(ctx context.Context, selected string) []Device {
-	connections, _ := usbConnections(ctx)
-	out, _, err := m.run(ctx, 3*time.Second, "go-ios", false, "list")
-	if err != nil {
-		return nil
+	entries, _ := iosusb.Find(ctx, selected, false)
+	devices := make([]Device, 0, len(entries))
+	for _, entry := range entries {
+		devices = append(devices, iosDevice(entry))
 	}
-	seen := map[string]bool{}
-	var devices []Device
-	jsonLines(out, func(obj map[string]json.RawMessage) {
-		var ids []string
-		json.Unmarshal(obj["deviceList"], &ids)
-		for _, id := range ids {
-			if (selected != "" && id != selected) || seen[id] || connections != nil && connections[id] != "USB" {
-				continue
-			}
-			seen[id] = true
-			d := Device{ID: id, OS: "iOS", State: "device"}
-			info, _, _ := m.IOS(ctx, d, 3*time.Second, false, "info")
-			jsonLines(info, func(o map[string]json.RawMessage) {
-				if s := jsonString(o, "DeviceName"); s != "" {
-					d.Name = s
-				}
-				if s := jsonString(o, "ProductVersion"); s != "" {
-					d.Version = s
-				}
-			})
-			devices = append(devices, d)
-		}
-	})
 	return devices
 }
+
+func iosDevice(entry iosusb.Device) Device {
+	return Device{ID: entry.ID, Name: entry.Name, Version: entry.Version, OS: "iOS", State: "device"}
+}
+
 func (m *Manager) List(ctx context.Context) []Device {
 	return append(m.IOSDevices(ctx), m.Android(ctx, false)...)
 }
@@ -156,7 +132,7 @@ func (m *Manager) ResolveSelected(ctx context.Context, target Device) (Device, e
 			return d, nil
 		}
 	}
-	return Device{}, errors.New("選択した端末が接続されていません。ケーブルを確認してください")
+	return Device{}, ErrDisconnected
 }
 
 type Setup struct {
@@ -168,7 +144,7 @@ type Setup struct {
 
 func (m *Manager) Setup(ctx context.Context) []Setup {
 	result := []Setup{}
-	_, usbErr := usbConnections(ctx)
+	entries, usbErr := iosusb.Find(ctx, "", true)
 	if usbErr != nil {
 		// 仕様: docs/spec/setup-guide.md#windowsの接続サービスと導入案内
 		s := Setup{Device: Device{OS: "iOS", Name: "接続サービス"}, Message: "USB接続サービスに接続できません。Macを再起動してから、もう一度確認してください。"}
@@ -178,22 +154,18 @@ func (m *Manager) Setup(ctx context.Context) []Setup {
 		}
 		result = append(result, s)
 	}
-	for _, d := range m.IOSDevices(ctx) {
-		s := Setup{Device: d, Message: "端末のロックを解除し、「このコンピュータを信頼」を許可してください"}
-		if d.Name != "" {
+	for _, entry := range entries {
+		s := Setup{Device: iosDevice(entry), Message: "端末のロックを解除し、「このコンピュータを信頼」を許可してください"}
+		if entry.Name != "" {
 			s.Message = "開発者モードを確認できません。端末の設定を確認してください"
-			b, _, _ := m.IOS(ctx, d, 3*time.Second, false, "devmode", "get")
-			jsonLines(b, func(obj map[string]json.RawMessage) {
-				var enabled bool
-				if raw, ok := obj["DeveloperModeEnabled"]; ok && json.Unmarshal(raw, &enabled) == nil {
-					if enabled {
-						s.Message = "準備完了"
-					} else {
-						s.Message = "開発者モードがオフです"
-						s.Action = "デベロッパモードの項目を表示する"
-					}
-				}
-			})
+		}
+		if entry.DeveloperMode != nil {
+			if *entry.DeveloperMode {
+				s.Message = "準備完了"
+			} else {
+				s.Message = "開発者モードがオフです"
+				s.Action = "デベロッパモードの項目を表示する"
+			}
 		}
 		result = append(result, s)
 	}
@@ -212,79 +184,25 @@ func (m *Manager) Setup(ctx context.Context) []Setup {
 	}
 	return result
 }
+
+// 仕様: docs/spec/setup-guide.md#android-の項目
 func (m *Manager) SetupAction(ctx context.Context, d Device) (string, error) {
 	if d.OS == "Android" {
+		if m.androidDirect != nil {
+			return m.authorizeADBUSB(ctx, d.ID)
+		}
 		if _, _, err := m.ADB(ctx, 10*time.Second, "kill-server"); err != nil {
 			return "", err
 		}
 		_, err := m.startADBServer(ctx)
 		return "端末の画面でUSBデバッグを許可してください", err
 	}
-	found := false
-	for _, current := range m.IOSDevices(ctx) {
-		if current.ID == d.ID {
-			found = true
-		}
-	}
-	if !found {
-		return "", errors.New("端末が接続されていません")
-	}
-	b, se, err := m.IOS(ctx, d, 30*time.Second, false, "devmode", "enable")
-	message := string(b) + se
-	if strings.Contains(message, "Developer Mode menu has been revealed") {
-		return "設定に開発者モードの項目を表示しました。端末の設定から有効にしてください", nil
-	}
-	jsonLines([]byte(message), func(obj map[string]json.RawMessage) {
-		level := strings.ToLower(jsonString(obj, "level"))
-		if level == "error" || level == "fatal" {
-			err = fmt.Errorf("%s", jsonString(obj, "msg"))
-		}
-	})
-	if err != nil {
-		return "", fmt.Errorf("開発者モードを有効化できませんでした: %w", err)
-	}
-	return "端末の再起動後、開発者モードの確認画面で有効化してください", nil
+	return iosusb.EnableDeveloperMode(ctx, d.ID)
 }
+
+// 仕様: docs/spec/native-window.md#実現内容what
 func (m *Manager) Cleanup(ctx context.Context) {
-	// Agent mode MUST be off here: otherwise stopping an absent tunnel starts a new one (LOCAL-030).
-	m.run(ctx, 5*time.Second, "go-ios", false, "tunnel", "stopagent")
-	m.ADB(ctx, 5*time.Second, "kill-server")
-}
-func (m *Manager) endpoint(ctx context.Context, d Device) string {
-	out, _, _ := m.run(ctx, 5*time.Second, "go-ios", true, "tunnel", "ls")
-	var entries []struct {
-		UDID    string `json:"udid"`
-		Address string `json:"address"`
-		Port    int    `json:"rsdPort"`
+	if m.androidDirect == nil {
+		m.ADB(ctx, 5*time.Second, "kill-server")
 	}
-	for _, line := range strings.Split(string(out), "\n") {
-		if json.Unmarshal([]byte(line), &entries) == nil && len(entries) > 0 {
-			break
-		}
-	}
-	for _, e := range entries {
-		if e.UDID == d.ID && e.Address != "" && e.Port > 0 {
-			return fmt.Sprintf("%s:%d", e.Address, e.Port)
-		}
-	}
-	return ""
-}
-func (m *Manager) recoverTunnel(ctx context.Context, d Device, reason string) bool {
-	old := m.endpoint(ctx, d)
-	stale := strings.Contains(strings.ToLower(reason), "could not connect to rsd")
-	if stale {
-		m.Log("iOSの古い接続を解消しています…")
-		m.run(ctx, 5*time.Second, "go-ios", false, "tunnel", "stopagent")
-	} else if old != "" {
-		return false
-	}
-	m.Log("iOSトンネルの起動を待っています…")
-	deadline := time.Now().Add(10 * time.Second)
-	for time.Now().Before(deadline) && pause(ctx, 500*time.Millisecond) {
-		ep := m.endpoint(ctx, d)
-		if ep != "" && (!stale || ep != old) {
-			return true
-		}
-	}
-	return false
 }

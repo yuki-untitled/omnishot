@@ -6,21 +6,19 @@ import (
 	"compress/gzip"
 	"context"
 	"encoding/binary"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"image"
 	_ "image/jpeg"
 	_ "image/png"
 	"io"
-	"net"
-	"net/http"
 	"os"
 	"path/filepath"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/yuki-untitled/omnishot/internal/device/iosusb"
 )
 
 type Frame struct {
@@ -130,27 +128,14 @@ func (m *Manager) Single(ctx context.Context, d Device) (image.Image, error) {
 		}
 		return decode(out)
 	}
-	for attempt := 0; attempt < 2; attempt++ {
-		f, err := os.CreateTemp(m.Bin, "shot-*.png")
-		if err != nil {
-			return nil, err
-		}
-		path := f.Name()
-		f.Close()
-		b, se, err := m.IOS(ctx, d, 15*time.Second, true, "screenshot", "--output="+path)
-		data, readErr := os.ReadFile(path)
-		os.Remove(path)
-		if err == nil && readErr == nil {
-			if img, e := decode(data); e == nil {
-				return img, nil
-			}
-		}
-		if attempt == 0 && m.recoverTunnel(ctx, d, string(b)+se) {
-			continue
-		}
-		return nil, fmt.Errorf("iOSの画面を取得できません: %s %s", string(b), se)
+	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	capture, err := iosusb.Open(ctx, d.ID, d.Version)
+	if err != nil {
+		return nil, err
 	}
-	return nil, fmt.Errorf("画面を取得できません")
+	defer capture.Close()
+	return receiveIOSFrame(ctx, capture.Screenshot)
 }
 func (m *Manager) OpenStream(ctx context.Context, d Device) (*Stream, error) {
 	ctx, cancel := context.WithCancel(ctx)
@@ -159,28 +144,35 @@ func (m *Manager) OpenStream(ctx context.Context, d Device) (*Stream, error) {
 		go func() { defer close(s.done); m.androidStream(ctx, s, d) }()
 		return s, nil
 	}
-	for attempt := 0; attempt < 2; attempt++ {
-		err := m.iosStream(ctx, s, d)
-		if err == nil {
-			return s, nil
+	go func() {
+		defer close(s.done)
+		if err := m.iosStream(ctx, s, d); err != nil && ctx.Err() == nil {
+			s.fail(err)
 		}
-		if attempt == 0 && m.recoverTunnel(ctx, d, err.Error()) {
-			continue
-		}
-		cancel()
-		return nil, err
-	}
-	cancel()
-	return nil, fmt.Errorf("iOS接続に失敗しました")
+	}()
+	return s, nil
 }
 func (m *Manager) androidStream(ctx context.Context, s *Stream, d Device) {
 	// 仕様: docs/spec/android-compressed-capture.md#通常撮影への適用
-	m.runAndroidStream(ctx, s, d, 2, androidDefaultCaptureMode, m.ADB)
+	m.captureAndroidStream(ctx, s, d, 2, androidDefaultCaptureMode)
+}
+
+// 仕様: docs/spec/android-direct-connection.md#接続方法の選択
+func (m *Manager) captureAndroidStream(ctx context.Context, s *Stream, d Device, workers int, mode androidCaptureMode) {
+	request, release, err := m.androidStreamRequest(ctx, d.ID)
+	if err != nil {
+		if ctx.Err() == nil {
+			s.fail(err)
+		}
+		return
+	}
+	defer release()
+	m.runAndroidStream(ctx, s, d, workers, mode, request)
 }
 
 // 仕様: docs/spec/capture-performance.md#androidの並列取得の比較
 func (m *Manager) androidStreamWorkers(ctx context.Context, s *Stream, d Device, workers int) {
-	m.runAndroidStream(ctx, s, d, workers, androidRaw, m.ADB)
+	m.captureAndroidStream(ctx, s, d, workers, androidRaw)
 }
 
 // 仕様: docs/spec/android-compressed-capture.md#採用前の受入確認（同じ取得処理で対照計測）
@@ -194,7 +186,7 @@ func (m *Manager) OpenAndroidStreamForMeasurement(ctx context.Context, d Device,
 	if compressed {
 		mode = androidGzip
 	}
-	go func() { defer close(s.done); m.runAndroidStream(ctx, s, d, 2, mode, m.ADB) }()
+	go func() { defer close(s.done); m.captureAndroidStream(ctx, s, d, 2, mode) }()
 	return s, nil
 }
 
@@ -317,165 +309,52 @@ func rawImage(b []byte) (image.Image, error) {
 	}
 	return img, nil
 }
+
+// 仕様: docs/spec/ios-usb-integration.md#実現内容what
 func (m *Manager) iosStream(ctx context.Context, s *Stream, d Device) error {
-	if conn, err := net.DialTimeout("tcp", "127.0.0.1:3333", 200*time.Millisecond); err == nil {
-		conn.Close()
-		return fmt.Errorf("ポート3333を他のプロセスが使用しています。停止してから再試行してください")
-	}
-	childCtx, childCancel := context.WithCancel(ctx)
-	cmd := m.command(childCtx, "go-ios", true, "--udid="+d.ID, "screenshot", "--stream", "--port=3333")
-	streamLog := &streamErrors{}
-	cmd.Stderr = streamLog
-	cmd.Stdout = io.Discard
-	// Bound waiting when a descendant keeps inherited output handles open.
-	cmd.WaitDelay = 2 * time.Second
-	if err := cmd.Start(); err != nil {
-		childCancel()
+	setup, cancel := context.WithTimeout(ctx, 10*time.Second)
+	capture, err := iosusb.Open(setup, d.ID, d.Version)
+	cancel()
+	if err != nil {
 		return err
 	}
-	exited := make(chan struct{})
-	go func() { cmd.Wait(); close(exited) }()
-	stop := func() { childCancel(); <-exited }
-	failure := func(fallback error) error {
-		if reason := streamLog.message(); reason != "" {
-			return fmt.Errorf("iOSストリーム: %s", reason)
-		}
-		return fallback
-	}
-	deadline := time.Now().Add(5 * time.Second)
-	ready := false
-	for time.Now().Before(deadline) {
-		select {
-		case <-exited:
-			childCancel()
-			return failure(fmt.Errorf("iOSの画面取得プロセスが終了しました"))
-		case <-ctx.Done():
-			stop()
-			return ctx.Err()
-		default:
-		}
-		conn, e := net.DialTimeout("tcp", "127.0.0.1:3333", 100*time.Millisecond)
-		if e == nil {
-			conn.Close()
-			ready = true
-			break
-		}
-		if !pause(ctx, 100*time.Millisecond) {
-			break
-		}
-	}
-	if !ready {
-		stop()
-		return failure(fmt.Errorf("iOSストリームを開始できませんでした"))
-	}
-	// A fresh connection per request, with a read deadline renewed on every chunk.
-	transport := &http.Transport{DialContext: func(ctx context.Context, network, address string) (net.Conn, error) {
-		c, e := (&net.Dialer{Timeout: 5 * time.Second}).DialContext(ctx, network, address)
-		if e != nil {
-			return nil, e
-		}
-		return &deadlineConn{Conn: c}, nil
-	}, ResponseHeaderTimeout: 5 * time.Second}
-	readCtx, cancelRead := context.WithCancelCause(ctx)
-	req, _ := http.NewRequestWithContext(readCtx, "GET", "http://127.0.0.1:3333", nil)
-	resp, err := (&http.Client{Transport: transport}).Do(req)
-	if err != nil {
-		cancelRead(nil)
-		stop()
-		return failure(err)
-	}
-	if resp.StatusCode != 200 {
-		cancelRead(nil)
-		resp.Body.Close()
-		stop()
-		return failure(fmt.Errorf("iOSストリーム: HTTP %d", resp.StatusCode))
-	}
-	go func() {
-		defer close(s.done)
-		defer stop()
-		defer transport.CloseIdleConnections()
-		defer resp.Body.Close()
-		defer cancelRead(nil)
-		err := readIOSFrames(readCtx, resp.Body, s, FrameFreshnessLimit, func() { cancelRead(errIOSFrameStalled) })
-		if ctx.Err() != nil {
-			return
-		}
-		if errors.Is(err, errIOSFrameStalled) {
-			s.fail(err)
-			return
-		}
-		stop()
-		s.fail(failure(fmt.Errorf("iOS接続が切れました: %w", err)))
-	}()
-	return nil
-}
-
-var errIOSFrameStalled = errors.New("iPhoneから有効な画面を受信できません")
-
-// 仕様: docs/spec/bugs/LOCAL-017_ストリーム接続の一時的な切断で自動撮影全体が停止する.md#iphoneで有効な画像の受信が停止した場合
-func readIOSFrames(ctx context.Context, body io.Reader, s *Stream, frameTimeout time.Duration, expire func()) error {
-	const firstTimeout = 15 * time.Second
-	deadline := time.Now().Add(firstTimeout)
-	timer := time.AfterFunc(time.Until(deadline), expire)
-	defer timer.Stop()
-	buffer := make([]byte, 0, 1<<20)
-	chunk := make([]byte, 4096)
-	for {
-		n, err := body.Read(chunk)
-		if cause := context.Cause(ctx); cause != nil {
-			return cause
-		}
-		if !time.Now().Before(deadline) {
-			return errIOSFrameStalled
-		}
-		buffer = append(buffer, chunk[:n]...)
-		for {
-			start := bytes.Index(buffer, []byte{0xff, 0xd8})
-			if start < 0 {
-				if len(buffer) > 1 {
-					buffer = buffer[len(buffer)-1:]
-				}
-				break
-			}
-			if start > 0 {
-				buffer = buffer[start:]
-			}
-			end := bytes.Index(buffer[2:], []byte{0xff, 0xd9})
-			if end < 0 {
-				break
-			}
-			end += 4
-			if img, er := decode(buffer[:end]); er == nil {
-				at := time.Now()
-				if !at.Before(deadline) || !timer.Stop() {
-					return errIOSFrameStalled
-				}
-				if cause := context.Cause(ctx); cause != nil {
-					return cause
-				}
-				s.publish(img, at)
-				deadline = at.Add(frameTimeout)
-				timer.Reset(time.Until(deadline))
-			}
-			buffer = buffer[end:]
-		}
-		if len(buffer) > 32<<20 {
-			return fmt.Errorf("iOS画像が大きすぎます")
-		}
+	defer capture.Close()
+	for ctx.Err() == nil {
+		started := time.Now()
+		request, cancel := context.WithTimeout(ctx, FrameFreshnessLimit)
+		img, err := receiveIOSFrame(request, capture.Screenshot)
+		cancel()
 		if err != nil {
+			if errors.Is(err, context.DeadlineExceeded) {
+				return errors.New("iPhoneから5秒間、有効な画像を受信できませんでした")
+			}
 			return err
 		}
+		if ctx.Err() == nil {
+			s.publish(img, started)
+		}
 	}
+	return ctx.Err()
 }
 
-type deadlineConn struct{ net.Conn }
-
-func (c *deadlineConn) Read(b []byte) (int, error) {
-	c.SetReadDeadline(time.Now().Add(5 * time.Second))
-	return c.Conn.Read(b)
+func receiveIOSFrame(ctx context.Context, screenshot func(context.Context) ([]byte, error)) (image.Image, error) {
+	for ctx.Err() == nil {
+		data, err := screenshot(ctx)
+		if err != nil && !errors.Is(err, iosusb.ErrInvalidFrame) {
+			return nil, err
+		}
+		if err == nil {
+			img, decodeErr := decode(data)
+			if decodeErr == nil {
+				return img, ctx.Err()
+			}
+		}
+		// Repeated invalid responses must not reset the valid-frame deadline.
+		pause(ctx, 25*time.Millisecond)
+	}
+	return nil, ctx.Err()
 }
 
-// Preserve config outside the temporary bundle; only the caller-owned temp tree is removed.
 func ConfigDir() (string, error) {
 	root, err := os.UserConfigDir()
 	if err != nil {
@@ -483,45 +362,4 @@ func ConfigDir() (string, error) {
 	}
 	dir := filepath.Join(root, "OmniShot")
 	return dir, os.MkdirAll(dir, 0700)
-}
-
-// streamErrors keeps error messages without forwarding the tool's verbose logs.
-type streamErrors struct {
-	mu      sync.Mutex
-	pending []byte
-	last    string
-}
-
-func (s *streamErrors) Write(p []byte) (int, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	n := len(p)
-	s.pending = append(s.pending, p...)
-	for {
-		i := bytes.IndexByte(s.pending, '\n')
-		if i < 0 {
-			break
-		}
-		s.parse(s.pending[:i])
-		s.pending = s.pending[i+1:]
-	}
-	if len(s.pending) > 4<<20 {
-		s.pending = nil
-	}
-	return n, nil
-}
-func (s *streamErrors) parse(line []byte) {
-	var entry struct {
-		Level   string `json:"level"`
-		Message string `json:"msg"`
-	}
-	if json.Unmarshal(line, &entry) == nil && (strings.EqualFold(entry.Level, "fatal") || strings.EqualFold(entry.Level, "error")) && entry.Message != "" {
-		s.last = entry.Message
-	}
-}
-func (s *streamErrors) message() string {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.parse(s.pending)
-	return s.last
 }

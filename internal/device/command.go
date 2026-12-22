@@ -8,13 +8,13 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
-	"strings"
 	"time"
 )
 
 type Manager struct {
-	Bin, Config string
-	Log         func(string)
+	Bin, Config   string
+	Log           func(string)
+	androidDirect *androidDirect
 }
 
 type Device struct{ ID, Name, OS, Version, State string }
@@ -30,44 +30,38 @@ func (d Device) Label() string {
 	}
 	return d.OS + " · " + name + " (" + id + ")"
 }
-func (m *Manager) command(ctx context.Context, tool string, agent bool, args ...string) *exec.Cmd {
+func (m *Manager) command(ctx context.Context, tool string, args ...string) *exec.Cmd {
 	if runtime.GOOS == "windows" {
 		tool += ".exe"
 	}
 	cmd := exec.CommandContext(ctx, filepath.Join(m.Bin, tool), args...)
 	cmd.Dir = m.Config
-	for _, e := range os.Environ() {
-		if !strings.HasPrefix(e, "ENABLE_GO_IOS_AGENT=") {
-			cmd.Env = append(cmd.Env, e)
-		}
-	}
-	if agent {
-		cmd.Env = append(cmd.Env, "ENABLE_GO_IOS_AGENT=user")
-	}
 	hideConsole(cmd)
 	return cmd
 }
-func (m *Manager) run(ctx context.Context, timeout time.Duration, tool string, agent bool, args ...string) ([]byte, string, error) {
+func (m *Manager) run(ctx context.Context, timeout time.Duration, tool string, args ...string) ([]byte, string, error) {
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	cmd := m.command(ctx, tool, agent, args...)
+	cmd := m.command(ctx, tool, args...)
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()
 	return out, stderr.String(), err
 }
-func (m *Manager) IOS(ctx context.Context, d Device, timeout time.Duration, agent bool, args ...string) ([]byte, string, error) {
-	return m.run(ctx, timeout, "go-ios", agent, append([]string{"--udid=" + d.ID}, args...)...)
-}
+
+// 仕様: docs/spec/android-direct-connection.md#接続方法の選択
 func (m *Manager) ADB(ctx context.Context, timeout time.Duration, args ...string) ([]byte, string, error) {
-	return m.run(ctx, timeout, "adb", false, args...)
+	if m.androidDirect != nil {
+		return m.requestAndroidDirect(ctx, timeout, args...)
+	}
+	return m.run(ctx, timeout, "adb", args...)
 }
 
 // 仕様: docs/spec/bugs/LOCAL-048_Windowsでadbサーバーの起動時に固まり端末が一覧に出ない.md
 func (m *Manager) startADBServer(ctx context.Context) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	return runADBServer(m.command(ctx, "adb", false, "start-server"))
+	return runADBServer(m.command(ctx, "adb", "start-server"))
 }
 
 // Use file handles so a persistent adb child cannot keep output pipes open.

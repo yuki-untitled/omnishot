@@ -36,6 +36,9 @@ func toolsDirectory(temp, platform string, cacheDir func() (string, error)) (str
 
 // ExtractTools extracts only the tools embedded for the host OS into an owned directory.
 func ExtractTools(dir string) error {
+	if AndroidDirect {
+		return fmt.Errorf("このビルドにはadbを同梱していません")
+	}
 	return extractTools(dir, toolFiles, toolDir)
 }
 

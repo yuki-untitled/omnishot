@@ -13,33 +13,57 @@ import (
 	bundle "github.com/yuki-untitled/omnishot"
 	"github.com/yuki-untitled/omnishot/internal/capture"
 	"github.com/yuki-untitled/omnishot/internal/device"
+	"github.com/yuki-untitled/omnishot/internal/device/iosusb"
 	"github.com/yuki-untitled/omnishot/internal/library"
 )
 
-// Explicit opt-in: this test reads a real USB device's screen and uses the saved iOS connection configuration.
+// Explicit opt-in: this test reads a real USB device's screen.
 func TestLiveUSB(t *testing.T) {
 	if os.Getenv("OMNISHOT_LIVE_USB") != "1" {
 		t.Skip("set OMNISHOT_LIVE_USB=1 to capture a connected USB device")
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 	defer cancel()
-	bin := t.TempDir()
-	if err := bundle.ExtractTools(bin); err != nil {
-		t.Fatal(err)
+	manager := &device.Manager{Log: func(message string) { t.Log(message) }}
+	var devices []device.Device
+	// 仕様: docs/spec/ios-usb-integration.md#受入基準
+	iosOnly := os.Getenv("OMNISHOT_LIVE_USB_IOS_ONLY") == "1"
+	androidDirect := bundle.AndroidDirect && !iosOnly
+	interactive := (iosOnly && os.Getenv("OMNISHOT_LIVE_USB_IOS_INTERACTIVE") == "1") ||
+		(androidDirect && os.Getenv("OMNISHOT_LIVE_USB_ANDROID_INTERACTIVE") == "1")
+	if iosOnly {
+		devices = manager.IOSDevices(ctx)
+		setup, err := iosusb.Find(ctx, "", true)
+		if err != nil || len(setup) != 1 || setup[0].DeveloperMode == nil || !*setup[0].DeveloperMode {
+			t.Fatalf("expected one USB iPhone with developer mode enabled: %v", err)
+		}
+	} else {
+		config, err := device.ConfigDir()
+		if err != nil {
+			t.Fatal(err)
+		}
+		manager.Config = config
+		// 仕様: docs/spec/android-direct-connection.md#受入基準
+		if androidDirect {
+			manager.EnableAndroidDirect()
+		} else {
+			manager.Bin = t.TempDir()
+			if err := bundle.ExtractTools(manager.Bin); err != nil {
+				t.Fatal(err)
+			}
+		}
+		// 仕様: docs/spec/native-window.md（通信処理を終了後に残さない）
+		t.Cleanup(func() {
+			cleanup, cancel := context.WithTimeout(context.Background(), 12*time.Second)
+			defer cancel()
+			manager.Cleanup(cleanup)
+		})
+		if androidDirect {
+			devices = manager.Android(ctx, false)
+		} else {
+			devices = manager.List(ctx)
+		}
 	}
-	config, err := device.ConfigDir()
-	if err != nil {
-		t.Fatal(err)
-	}
-	manager := &device.Manager{Bin: bin, Config: config, Log: func(message string) { t.Log(message) }}
-	// 仕様: docs/spec/native-window.md（通信処理を終了後に残さない）
-	// 実機テストも成功・失敗の両方で、起動した通信処理を後始末する。
-	t.Cleanup(func() {
-		cleanup, cancel := context.WithTimeout(context.Background(), 12*time.Second)
-		defer cancel()
-		manager.Cleanup(cleanup)
-	})
-	devices := manager.List(ctx)
 	if len(devices) != 1 {
 		t.Fatalf("connect exactly one USB device; found %d", len(devices))
 	}
@@ -50,6 +74,17 @@ func TestLiveUSB(t *testing.T) {
 		t.Fatal(err)
 	}
 	engine := capture.New(manager, store, func(message string) { t.Log(message) }, func() {})
+	automaticCount := func() int {
+		total := 0
+		for _, group := range store.Groups("すべて", false) {
+			for _, item := range group.Items {
+				if !item.Meta.Manual {
+					total++
+				}
+			}
+		}
+		return total
+	}
 	t.Run("StoppedManual", func(t *testing.T) {
 		if err := engine.Manual(ctx, d); err != nil {
 			t.Fatal(err)
@@ -86,6 +121,7 @@ func TestLiveUSB(t *testing.T) {
 		tick := time.NewTicker(100 * time.Millisecond)
 		defer tick.Stop()
 		var first uint64
+		var sampleUntil time.Time
 		for {
 			frame, err := stream.Latest()
 			if err != nil {
@@ -94,8 +130,12 @@ func TestLiveUSB(t *testing.T) {
 			if frame.Image != nil {
 				if first == 0 {
 					first = frame.Sequence
+					sampleUntil = time.Now()
+					if iosOnly || androidDirect {
+						sampleUntil = sampleUntil.Add(10 * time.Second)
+					}
 				}
-				if frame.Sequence > first {
+				if frame.Sequence > first && !time.Now().Before(sampleUntil) {
 					t.Logf("fresh stream frames verified: %d -> %d, %dx%d", first, frame.Sequence, frame.Image.Bounds().Dx(), frame.Image.Bounds().Dy())
 					return
 				}
@@ -112,6 +152,9 @@ func TestLiveUSB(t *testing.T) {
 	// 仕様: docs/spec/screenshot-capture.md#受入基準、docs/spec/manual-capture.md#受入基準
 	for _, mode := range []struct{ name, value string }{{"Dynamic", "動的"}, {"Static", "静的"}} {
 		t.Run(mode.name+"ManualAndStop", func(t *testing.T) {
+			if (iosOnly || androidDirect) && mode.name == "Static" && !interactive {
+				t.Skip("static capture requires changing the device screen after the first frame")
+			}
 			config := capture.DefaultConfig()
 			config.Mode = mode.value
 			engine.Configure(config)
@@ -133,7 +176,13 @@ func TestLiveUSB(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer engine.Stop()
-			deadline := time.NewTimer(20 * time.Second)
+			wait := 20 * time.Second
+			if interactive && mode.name == "Static" {
+				liveWait(t, ctx, 15*time.Second, func() bool { return engine.Progress().Phase == "waiting" })
+				t.Log("READY_SCREEN_CHANGE")
+				wait = 60 * time.Second
+			}
+			deadline := time.NewTimer(wait)
 			defer deadline.Stop()
 			tick := time.NewTicker(100 * time.Millisecond)
 			defer tick.Stop()
@@ -169,5 +218,72 @@ func TestLiveUSB(t *testing.T) {
 			t.Logf("%s PNG, concurrent manual PNG, and stop verified (stop: %s)", mode.name, time.Since(started).Round(time.Millisecond))
 		})
 	}
+	// 仕様: docs/spec/ios-usb-integration.md#受入基準、docs/spec/android-direct-connection.md#受入基準
+	reconnectTest := "IOSUSBReconnect"
+	if androidDirect {
+		reconnectTest = "AndroidUSBReconnect"
+	}
+	t.Run(reconnectTest, func(t *testing.T) {
+		if !interactive {
+			t.Skip("USB reconnect requires the operator to unplug and replug the device")
+		}
+		dynamic := capture.DefaultConfig()
+		dynamic.Mode = "動的"
+		engine.Configure(dynamic)
+		previous := automaticCount()
+		if err := engine.Start(ctx, d); err != nil {
+			t.Fatal(err)
+		}
+		defer engine.Stop()
+		liveWait(t, ctx, 15*time.Second, func() bool { return automaticCount() > previous })
+		var session int
+		for _, group := range store.Groups("すべて", false) {
+			for _, item := range group.Items {
+				if !item.Meta.Manual && item.Session > session {
+					session = item.Session
+				}
+			}
+		}
+		before := len(store.SessionFiles(session))
+		t.Log("READY_USB_REPLUG")
+		if androidDirect {
+			liveWait(t, ctx, 75*time.Second, func() bool { return !engine.Running() })
+			if len(store.SessionFiles(session)) != before {
+				t.Fatal("automatic capture saved an unexpected image after USB disconnect")
+			}
+			liveWait(t, ctx, 30*time.Second, func() bool {
+				for _, found := range manager.Android(ctx, false) {
+					if found.ID == d.ID {
+						return true
+					}
+				}
+				return false
+			})
+			if err := engine.Manual(ctx, d); err != nil {
+				t.Fatalf("first capture after USB reconnect: %v", err)
+			}
+			t.Log("first capture after USB reconnect saved in the same app process")
+			return
+		}
+		liveWait(t, ctx, 75*time.Second, func() bool { return engine.Progress().Phase == "reconnecting" })
+		liveWait(t, ctx, 30*time.Second, func() bool { return len(store.SessionFiles(session)) > before })
+		t.Log("automatic capture resumed in the same session")
+	})
+}
 
+func liveWait(t *testing.T, ctx context.Context, timeout time.Duration, ready func() bool) {
+	t.Helper()
+	timer := time.NewTimer(timeout)
+	defer timer.Stop()
+	poll := time.NewTicker(50 * time.Millisecond)
+	defer poll.Stop()
+	for !ready() {
+		select {
+		case <-ctx.Done():
+			t.Fatal(ctx.Err())
+		case <-timer.C:
+			t.Fatal("timed out waiting for capture")
+		case <-poll.C:
+		}
+	}
 }
