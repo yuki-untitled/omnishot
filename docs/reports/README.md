@@ -24,6 +24,7 @@
 
 | 日付 | 内容 |
 | --- | --- |
+| 2026-12-22 | [WindowsでADBサーバーを介さないUSB撮影の調査](dependencies/2026-12-22-windows-adb-usb.md) |
 | 2026-12-22 | [ADBサーバーを介さないUSB単発撮影の調査](dependencies/2026-12-22-android-usb-direct.md) |
 | 2026-12-22 | [AndroidのADBクライアントを直接呼び出す実験](dependencies/2026-12-22-android-adb-client.md) |
 | 2026-12-22 | [iOSの撮影APIを直接呼び出す実験](dependencies/2026-12-22-ios-direct-capture.md) |
