@@ -35,4 +35,4 @@ Windows、複数端末、インターネット越しの接続、自動撮影の�
 
 - [端末選択仕様](device-selection.md)
 - [撮影仕様](screenshot-capture.md)
-- [iOS無線撮影の調査](../reports/ios-network-capture-2026-12-21.md)
+- [iOS無線撮影の調査](../reports/network/2026-12-21-ios-network-capture.md)

@@ -1,6 +1,6 @@
 # Android取得時間の内訳と連続取得の調査（2026-12-17）
 
-[計測仕様](../spec/capture-performance.md#android取得時間の内訳と継続時の変化)に基づき、moto g24（720×1612、USB）の取得時間を調べた。
+[計測仕様](../../spec/capture-performance.md#android取得時間の内訳と継続時の変化)に基づき、moto g24（720×1612、USB）の取得時間を調べた。
 
 ## 結果と判断
 

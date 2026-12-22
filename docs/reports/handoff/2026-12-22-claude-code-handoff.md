@@ -13,7 +13,7 @@ iOSのUSB再検出から1.24秒で保存した実績は、**既存の共有エ�
 
 ## 作業場所と再現方法
 
-- 作業ディレクトリは `/Users/tome/projects/github/omnishot`。先に `git status --short` を確認する。安定化作業の未コミット差分が仕様、Go、フロントエンドに複数ある。[検証記録](stability-network-audit-2026-12-22.md) も引き継ぎ作成時点では未追跡。既存の変更を戻さず、差分を確認してから編集する。
+- 作業ディレクトリは `/Users/tome/projects/github/omnishot`。先に `git status --short` を確認する。安定化作業の未コミット差分が仕様、Go、フロントエンドに複数ある。[検証記録](../stability/2026-12-22-stability-network-audit.md) も引き継ぎ作成時点では未追跡。既存の変更を戻さず、差分を確認してから編集する。
 - Android試作は `build/experiments/android-manual-usb/`。通信処理は `direct.go`、模擬試験は `direct_test.go`、実機試験は `live_test.go`。既存の製品コードに対して `overlay.json` を使う。通常のAndroid経路は従来どおり。
 - iOS試作は `build/experiments/ios-manual-usb/`。通信処理は `direct.go`、実機試験は `bench_test.go`、SSDや別マシンへの再配置時は `overlay.json` の絶対パスを更新する。iOS用の依存は `probe.mod` と `probe.sum` に分離してある。
 - 両方の試作ディレクトリはGitの除外対象。同じ作業ディレクトリではそのまま使える。別チェックアウトや別マシンで引き継ぐ場合は、Goソース・オーバーレイ・iOS用モジュール定義を別途移す。テストバイナリや端末情報を含みうるログは移管に不要。
@@ -38,8 +38,8 @@ OMNISHOT_TEST_OWN_TUNNEL=1 go test -mod=mod -modfile="$ios_probe/probe.mod" -ove
 
 ## 参照と運用
 
-- [安定化・撮影検証の記録](stability-network-audit-2026-12-22.md)
-- [撮影性能の仕様](../spec/capture-performance.md)
-- [自動撮影の仕様](../spec/screenshot-capture.md)・[手動撮影の仕様](../spec/manual-capture.md)・[端末選択の仕様](../spec/device-selection.md)
-- [WindowsのiOS依存の記録](windows-ios-dependencies-2026-12-21.md)・[ビルドガイド](../guides/build.md)
+- [安定化・撮影検証の記録](../stability/2026-12-22-stability-network-audit.md)
+- [撮影性能の仕様](../../spec/capture-performance.md)
+- [自動撮影の仕様](../../spec/screenshot-capture.md)・[手動撮影の仕様](../../spec/manual-capture.md)・[端末選択の仕様](../../spec/device-selection.md)
+- [WindowsのiOS依存の記録](../dependencies/2026-12-21-windows-ios-dependencies.md)・[ビルドガイド](../../guides/build.md)
 - 仕様を読んでからコードを編集し、変更時は対応する仕様を更新してコードに仕様へのリンクを残す。仕様が曖昧な場合は先に利用者へ確認する。日本語で進め、コミット・push・PR作成・公開は明示依頼がある場合に行う。

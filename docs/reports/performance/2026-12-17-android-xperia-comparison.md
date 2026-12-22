@@ -1,10 +1,10 @@
 # XperiaとMotorolaのUSB動的撮影比較（2026-12-17）
 
-[計測仕様](../spec/capture-performance.md)に従い、利用者が差し替えて準備したXperia XQ-ES44を計測した。間隔0.3秒・0.1秒、静止確認3回、各5回、計10回すべて保存成功。
+[計測仕様](../../spec/capture-performance.md)に従い、利用者が差し替えて準備したXperia XQ-ES44を計測した。間隔0.3秒・0.1秒、静止確認3回、各5回、計10回すべて保存成功。
 
 ## 条件
 
-- Xperia: XQ-ES44、Android 16、1080×2520。比較対象は[最適化後のMotorola計測](capture-performance-optimized-2026-12-17.md)のmoto g24、Android 14、720×1612。
+- Xperia: XQ-ES44、Android 16、1080×2520。比較対象は[最適化後のMotorola計測](2026-12-17-capture-performance-optimized.md)のmoto g24、Android 14、720×1612。
 - 同じGo計測コード、無圧縮・2並列、USB接続。利用者の準備完了後、ストリーム初回画像を待ち、0.3秒→0.1秒の順で実行。基準画像は静止確認に数えない。
 - 画面内容、OS、端末、解像度が異なり、USB規格・実接続速度、ホスト負荷、端末負荷・温度、ケーブル同一性は確認していない。処理方式と設定を揃えた使用時比較であり、CPU性能だけを比較する試験ではない。
 - 基準画像の観測からPNGと撮影情報の保存完了まで。起動時間、指を止めてからの実時間、サムネイル・WebView描画は含まない。通知コールバックは空。

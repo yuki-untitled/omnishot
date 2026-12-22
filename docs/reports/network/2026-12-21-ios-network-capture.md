@@ -56,7 +56,7 @@ xcrun devicectl device capture screenshot \
 
 同梱版は `tool-dependencies.json` の `v1.3.2`。次の3段階を分ける必要がある。
 
-1. **端末を見つける**: OmniShotの `internal/device/devices.go` はUSB接続のみを選択対象にする。[端末選択仕様](../spec/device-selection.md)にも明記されている。
+1. **端末を見つける**: OmniShotの `internal/device/devices.go` はUSB接続のみを選択対象にする。[端末選択仕様](../../spec/device-selection.md)にも明記されている。
 2. **撮影サービスに到達する接続を用意する**: go-iosの [tunnel_api.go](https://github.com/danielpaulus/go-ios/blob/v1.3.2/ios/tunnel/tunnel_api.go) の `shouldSkipDevice` は `ConnectionType == "Network"` を除外する。現在の自動トンネル経路では無線端末を扱えない。
 3. **画像を取得する**: [Instrumentsの撮影処理](https://github.com/danielpaulus/go-ios/blob/v1.3.2/ios/instruments/screenshot.go)には画像取得機能があるが、接続できて初めて利用できる。
 

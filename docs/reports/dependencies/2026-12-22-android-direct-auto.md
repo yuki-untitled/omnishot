@@ -1,6 +1,6 @@
 # AndroidのUSB直接接続による自動撮影の検証（2026-12-22）
 
-仕様: [USB直接接続による自動撮影](../spec/capture-performance.md#androidのusb直接接続による自動撮影)
+仕様: [USB直接接続による自動撮影](../../spec/capture-performance.md#androidのusb直接接続による自動撮影)
 
 ## 条件
 

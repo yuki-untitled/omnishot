@@ -1,6 +1,6 @@
 # Androidの1並列・2並列取得の比較（2026-12-17）
 
-[計測仕様](../spec/capture-performance.md#androidの並列取得の比較)に基づき、2並列の競合が画像取得を遅くしていないか実機で比較した。
+[計測仕様](../../spec/capture-performance.md#androidの並列取得の比較)に基づき、2並列の競合が画像取得を遅くしていないか実機で比較した。
 
 ## 結論
 
