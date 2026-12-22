@@ -2,6 +2,8 @@
 package capture
 
 import (
+	"bytes"
+	"compress/gzip"
 	"context"
 	"errors"
 	"image"
@@ -9,6 +11,7 @@ import (
 	"image/png"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -58,7 +61,25 @@ func runFrames(t *testing.T, e *Engine, frames []device.Frame, before func(int))
 }
 
 func frame(seq uint64, img image.Image) device.Frame {
-	return device.Frame{Image: img, Sequence: seq}
+	return device.Frame{Image: img, Sequence: seq, ReceivedAt: time.Now()}
+}
+
+// 仕様: docs/spec/manual-capture.md#受入基準、docs/spec/screenshot-capture.md#受入基準
+func TestFrameFreshnessAndStaticSkip(t *testing.T) {
+	now := time.Now()
+	a, b := solid(8, 8, 0), solid(8, 8, 255)
+	stale := device.Frame{Image: b, Sequence: 2, ReceivedAt: now.Add(-device.FrameFreshnessLimit)}
+	if frameFresh(stale, now) || !frameFresh(stale, now.Add(-time.Nanosecond)) {
+		t.Fatal("freshness cutoff must reject images exactly five seconds old")
+	}
+	e, logs := captureEngine(t, Config{Mode: "静的", Interval: time.Nanosecond, Settling: time.Nanosecond})
+	runFrames(t, e, []device.Frame{frame(1, a), stale, stale}, nil)
+	if files := e.Store.SessionFiles(e.session); len(files) != 0 {
+		t.Fatalf("saved stale frame: %v", files)
+	}
+	if !strings.Contains(strings.Join(*logs, "\n"), "撮影を見送りました") {
+		t.Fatalf("skip left no status: %v", *logs)
+	}
 }
 
 func TestDynamicCaptureImageSequences(t *testing.T) {
@@ -136,6 +157,52 @@ func TestCaptureProgressRetainsCompletion(t *testing.T) {
 	}
 	if got := e.Progress(); got != p {
 		t.Fatalf("failed save changed completion: before %+v, after %+v", p, got)
+	}
+}
+
+// 仕様: docs/spec/screenshot-capture.md#pngの保存に失敗した場合
+func TestAutomaticPNGSaveFailureStopsWithoutReconnecting(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the simulated adb command uses a shell script")
+	}
+	e, logs := captureEngine(t, Config{Mode: "動的", Interval: time.Millisecond, Frames: 1})
+	bin := t.TempDir()
+	e.Manager = &device.Manager{Bin: bin, Config: bin}
+	var compressed bytes.Buffer
+	writer := gzip.NewWriter(&compressed)
+	raw := make([]byte, 12+8*8*4)
+	raw[0], raw[4], raw[8] = 8, 8, 1
+	if _, err := writer.Write(raw); err != nil {
+		t.Fatal(err)
+	}
+	if err := writer.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(bin, "frame.gz"), compressed.Bytes(), 0600); err != nil {
+		t.Fatal(err)
+	}
+	const script = `#!/bin/sh
+if [ "$3" = exec-out ]; then
+    exec cat frame.gz
+fi
+: > reconnect-attempt
+exit 1
+`
+	if err := os.WriteFile(filepath.Join(bin, "adb"), []byte(script), 0700); err != nil {
+		t.Fatal(err)
+	}
+	e.Store.Dir = filepath.Join(t.TempDir(), "missing")
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	err := e.run(ctx, device.Device{ID: "test-phone", OS: "Android"})
+	if !errors.Is(err, os.ErrNotExist) || !strings.Contains(err.Error(), "撮影画像を保存できませんでした") {
+		t.Fatalf("expected the PNG save error, got %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(bin, "reconnect-attempt")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("attempted to reconnect after PNG save failure: %v", err)
+	}
+	if strings.Contains(strings.Join(*logs, "\n"), "再接続") || e.Progress().LastFile != "" || len(e.Store.SessionFiles(e.session)) != 0 {
+		t.Fatalf("unexpected reconnect or capture completion: logs=%v, progress=%+v", *logs, e.Progress())
 	}
 }
 

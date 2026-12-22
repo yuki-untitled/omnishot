@@ -78,6 +78,13 @@ func TestComparisonResizeClearsStaticHistory(t *testing.T) {
 // Hiding the concrete type forces the original area-weighted conversion.
 type genericComparisonImage struct{ image.Image }
 
+// 仕様: docs/spec/screenshot-capture.md#比較処理の性能と互換性
+func comparisonImage(img image.Image) []byte {
+	var c comparison
+	c.prepare(img)
+	return c.compared
+}
+
 func TestComparisonImageMatchesGeneric(t *testing.T) {
 	rng := rand.New(rand.NewSource(12345))
 	for _, size := range []image.Point{{2, 2}, {4, 6}, {16, 8}, {31, 17}, {32, 18}, {1, 1}, {1, 6}, {8, 1}, {720, 1612}, {1612, 720}} {
@@ -98,7 +105,7 @@ func TestComparisonImageMatchesGeneric(t *testing.T) {
 			})
 		}
 	}
-	// The iOS-like JPEG image type and other image types keep the generic path.
+	// Other image types keep the generic path.
 	rect := image.Rect(3, 5, 19, 17)
 	n := image.NewNRGBA(rect)
 	rng.Read(n.Pix)
@@ -106,14 +113,57 @@ func TestComparisonImageMatchesGeneric(t *testing.T) {
 	draw.Draw(rgba, rect, n, rect.Min, draw.Src)
 	gray := image.NewGray(rect)
 	rng.Read(gray.Pix)
-	ycbcr := image.NewYCbCr(rect, image.YCbCrSubsampleRatio420)
-	rng.Read(ycbcr.Y)
-	rng.Read(ycbcr.Cb)
-	rng.Read(ycbcr.Cr)
-	for _, img := range []image.Image{rgba, gray, ycbcr} {
+	for _, img := range []image.Image{rgba, gray} {
 		if got, want := comparisonImage(img), comparisonImage(genericComparisonImage{img}); !bytes.Equal(got, want) {
 			t.Fatalf("%T comparison differs", img)
 		}
+	}
+}
+
+// 仕様: docs/spec/screenshot-capture.md#比較処理の性能と互換性
+func TestComparisonYCbCrMatchesGeneric(t *testing.T) {
+	rng := rand.New(rand.NewSource(12345))
+	for _, ratio := range []image.YCbCrSubsampleRatio{
+		image.YCbCrSubsampleRatio444, image.YCbCrSubsampleRatio422, image.YCbCrSubsampleRatio420,
+		image.YCbCrSubsampleRatio440, image.YCbCrSubsampleRatio411, image.YCbCrSubsampleRatio410,
+	} {
+		parent := image.NewYCbCr(image.Rect(1, 2, 44, 59), ratio)
+		rng.Read(parent.Y)
+		rng.Read(parent.Cb)
+		rng.Read(parent.Cr)
+		for _, rect := range []image.Rectangle{image.Rect(3, 5, 5, 7), image.Rect(3, 5, 39, 57), image.Rect(3, 5, 38, 58)} {
+			img := parent.SubImage(rect)
+			var got, want comparison
+			got.prepare(img)
+			want.prepare(genericComparisonImage{img})
+			if !bytes.Equal(got.grayscale, want.grayscale) || !bytes.Equal(got.compared, want.compared) {
+				t.Fatalf("comparison differs for %s, bounds %s", ratio, rect)
+			}
+		}
+	}
+}
+
+// 仕様: docs/spec/screenshot-capture.md#比較処理の性能と互換性
+func BenchmarkComparisonYCbCr(b *testing.B) {
+	img := image.NewYCbCr(image.Rect(0, 0, 750, 1334), image.YCbCrSubsampleRatio420)
+	rng := rand.New(rand.NewSource(12345))
+	rng.Read(img.Y)
+	rng.Read(img.Cb)
+	rng.Read(img.Cr)
+	for _, generic := range []bool{false, true} {
+		var input image.Image = img
+		if generic {
+			input = genericComparisonImage{img}
+		}
+		b.Run(fmt.Sprintf("generic=%t", generic), func(b *testing.B) {
+			var c comparison
+			c.baseline(input)
+			c.changed(input, false)
+			b.ReportAllocs()
+			for b.Loop() {
+				c.changed(input, false)
+			}
+		})
 	}
 }
 
@@ -143,6 +193,16 @@ func BenchmarkComparisonImage(b *testing.B) {
 				b.ReportAllocs()
 				for i := 0; i < b.N; i++ {
 					comparisonImage(input)
+				}
+			})
+			b.Run(fmt.Sprintf("noise=%t/generic=%t/continuous", noise, generic), func(b *testing.B) {
+				var c comparison
+				c.baseline(input)
+				c.changed(input, false)
+				b.ReportAllocs()
+				b.ResetTimer()
+				for i := 0; i < b.N; i++ {
+					c.changed(input, false)
 				}
 			})
 		}

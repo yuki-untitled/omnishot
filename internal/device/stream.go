@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/binary"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"image"
 	_ "image/jpeg"
@@ -29,6 +30,10 @@ type Frame struct {
 	// 仕様: docs/spec/capture-performance.md（利用可能時刻。AtはAndroidでは要求開始時刻）
 	ReceivedAt time.Time
 }
+
+// 仕様: docs/spec/bugs/LOCAL-017_ストリーム接続の一時的な切断で自動撮影全体が停止する.md#iphoneで有効な画像の受信が停止した場合、docs/spec/manual-capture.md#実現内容what
+const FrameFreshnessLimit = 5 * time.Second
+
 type Stream struct {
 	mu       sync.RWMutex
 	frame    Frame
@@ -36,6 +41,7 @@ type Stream struct {
 	cancel   context.CancelFunc
 	done     chan struct{}
 	updated  chan struct{}
+	failed   chan struct{}
 	rejected uint64
 }
 
@@ -58,7 +64,28 @@ func (s *Stream) notifyLocked() {
 		s.updated = nil
 	}
 }
-func (s *Stream) fail(err error) { s.mu.Lock(); defer s.mu.Unlock(); s.err = err; s.notifyLocked() }
+func (s *Stream) fail(err error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.err == nil && s.failed != nil {
+		close(s.failed)
+	}
+	s.err = err
+	s.notifyLocked()
+}
+
+// 仕様: docs/spec/bugs/LOCAL-017_ストリーム接続の一時的な切断で自動撮影全体が停止する.md#iphoneで有効な画像の受信が停止した場合
+func (s *Stream) Failed() <-chan struct{} {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.failed == nil {
+		s.failed = make(chan struct{})
+		if s.err != nil {
+			close(s.failed)
+		}
+	}
+	return s.failed
+}
 
 // 仕様: docs/spec/screenshot-capture.md#取得画像の受け渡しと保存後の比較
 // Subscribe and check under one lock so a publication cannot be missed.
@@ -297,8 +324,8 @@ func (m *Manager) iosStream(ctx context.Context, s *Stream, d Device) error {
 	}
 	childCtx, childCancel := context.WithCancel(ctx)
 	cmd := m.command(childCtx, "go-ios", true, "--udid="+d.ID, "screenshot", "--stream", "--port=3333")
-	errors := &streamErrors{}
-	cmd.Stderr = errors
+	streamLog := &streamErrors{}
+	cmd.Stderr = streamLog
 	cmd.Stdout = io.Discard
 	// Bound waiting when a descendant keeps inherited output handles open.
 	cmd.WaitDelay = 2 * time.Second
@@ -310,7 +337,7 @@ func (m *Manager) iosStream(ctx context.Context, s *Stream, d Device) error {
 	go func() { cmd.Wait(); close(exited) }()
 	stop := func() { childCancel(); <-exited }
 	failure := func(fallback error) error {
-		if reason := errors.message(); reason != "" {
+		if reason := streamLog.message(); reason != "" {
 			return fmt.Errorf("iOSストリーム: %s", reason)
 		}
 		return fallback
@@ -349,13 +376,16 @@ func (m *Manager) iosStream(ctx context.Context, s *Stream, d Device) error {
 		}
 		return &deadlineConn{Conn: c}, nil
 	}, ResponseHeaderTimeout: 5 * time.Second}
-	req, _ := http.NewRequestWithContext(ctx, "GET", "http://127.0.0.1:3333", nil)
+	readCtx, cancelRead := context.WithCancelCause(ctx)
+	req, _ := http.NewRequestWithContext(readCtx, "GET", "http://127.0.0.1:3333", nil)
 	resp, err := (&http.Client{Transport: transport}).Do(req)
 	if err != nil {
+		cancelRead(nil)
 		stop()
 		return failure(err)
 	}
 	if resp.StatusCode != 200 {
+		cancelRead(nil)
 		resp.Body.Close()
 		stop()
 		return failure(fmt.Errorf("iOSストリーム: HTTP %d", resp.StatusCode))
@@ -365,46 +395,77 @@ func (m *Manager) iosStream(ctx context.Context, s *Stream, d Device) error {
 		defer stop()
 		defer transport.CloseIdleConnections()
 		defer resp.Body.Close()
-		buffer := make([]byte, 0, 1<<20)
-		chunk := make([]byte, 4096)
-		for {
-			n, e := resp.Body.Read(chunk)
-			buffer = append(buffer, chunk[:n]...)
-			for {
-				start := bytes.Index(buffer, []byte{0xff, 0xd8})
-				if start < 0 {
-					if len(buffer) > 1 {
-						buffer = buffer[len(buffer)-1:]
-					}
-					break
-				}
-				if start > 0 {
-					buffer = buffer[start:]
-				}
-				end := bytes.Index(buffer[2:], []byte{0xff, 0xd9})
-				if end < 0 {
-					break
-				}
-				end += 4
-				if img, er := decode(buffer[:end]); er == nil {
-					s.publish(img, time.Now())
-				}
-				buffer = buffer[end:]
-			}
-			if len(buffer) > 32<<20 {
-				s.fail(fmt.Errorf("iOS画像が大きすぎます"))
-				return
-			}
-			if e != nil {
-				if ctx.Err() == nil {
-					stop()
-					s.fail(failure(fmt.Errorf("iOS接続が切れました: %w", e)))
-				}
-				return
-			}
+		defer cancelRead(nil)
+		err := readIOSFrames(readCtx, resp.Body, s, FrameFreshnessLimit, func() { cancelRead(errIOSFrameStalled) })
+		if ctx.Err() != nil {
+			return
 		}
+		if errors.Is(err, errIOSFrameStalled) {
+			s.fail(err)
+			return
+		}
+		stop()
+		s.fail(failure(fmt.Errorf("iOS接続が切れました: %w", err)))
 	}()
 	return nil
+}
+
+var errIOSFrameStalled = errors.New("iPhoneから有効な画面を受信できません")
+
+// 仕様: docs/spec/bugs/LOCAL-017_ストリーム接続の一時的な切断で自動撮影全体が停止する.md#iphoneで有効な画像の受信が停止した場合
+func readIOSFrames(ctx context.Context, body io.Reader, s *Stream, frameTimeout time.Duration, expire func()) error {
+	const firstTimeout = 15 * time.Second
+	deadline := time.Now().Add(firstTimeout)
+	timer := time.AfterFunc(time.Until(deadline), expire)
+	defer timer.Stop()
+	buffer := make([]byte, 0, 1<<20)
+	chunk := make([]byte, 4096)
+	for {
+		n, err := body.Read(chunk)
+		if cause := context.Cause(ctx); cause != nil {
+			return cause
+		}
+		if !time.Now().Before(deadline) {
+			return errIOSFrameStalled
+		}
+		buffer = append(buffer, chunk[:n]...)
+		for {
+			start := bytes.Index(buffer, []byte{0xff, 0xd8})
+			if start < 0 {
+				if len(buffer) > 1 {
+					buffer = buffer[len(buffer)-1:]
+				}
+				break
+			}
+			if start > 0 {
+				buffer = buffer[start:]
+			}
+			end := bytes.Index(buffer[2:], []byte{0xff, 0xd9})
+			if end < 0 {
+				break
+			}
+			end += 4
+			if img, er := decode(buffer[:end]); er == nil {
+				at := time.Now()
+				if !at.Before(deadline) || !timer.Stop() {
+					return errIOSFrameStalled
+				}
+				if cause := context.Cause(ctx); cause != nil {
+					return cause
+				}
+				s.publish(img, at)
+				deadline = at.Add(frameTimeout)
+				timer.Reset(time.Until(deadline))
+			}
+			buffer = buffer[end:]
+		}
+		if len(buffer) > 32<<20 {
+			return fmt.Errorf("iOS画像が大きすぎます")
+		}
+		if err != nil {
+			return err
+		}
+	}
 }
 
 type deadlineConn struct{ net.Conn }

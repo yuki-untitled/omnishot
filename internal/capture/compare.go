@@ -4,27 +4,40 @@ package capture
 import (
 	"image"
 	"math"
+	"slices"
 	"sort"
 )
 
+// 仕様: docs/spec/screenshot-capture.md#比較処理の性能と互換性
 type comparison struct {
-	pixels   []byte
-	compared []byte
-	size     image.Point
-	history  []float64
+	pixels          []byte
+	compared        []byte
+	grayscale       []byte
+	comparedPending bool
+	size            image.Point
+	history         []float64
 }
 
-func comparisonImage(img image.Image) []byte {
+// 仕様: docs/spec/screenshot-capture.md#比較処理の性能と互換性
+func (c *comparison) prepare(img image.Image) {
 	bounds := img.Bounds()
 	w, h := max(1, bounds.Dx()/2), max(1, bounds.Dy()/2)
 	// Area-weighted half-size grayscale, followed by a 3x3 median with replicated edges.
-	small := make([]byte, w*h)
-	if nrgba, ok := img.(*image.NRGBA); ok && bounds.Dx() > 0 && bounds.Dy() > 0 && bounds.Dx()%2 == 0 && bounds.Dy()%2 == 0 && nrgba.Opaque() {
+	small := slices.Grow(c.grayscale[:0], w*h)[:w*h]
+	out := slices.Grow(c.compared[:0], w*h)[:w*h]
+	c.grayscale, c.compared = small, out
+	c.comparedPending = true
+	evenSize := bounds.Dx() == 2*w && bounds.Dy() == 2*h
+	nrgba, isNRGBA := img.(*image.NRGBA)
+	ycbcr, isYCbCr := img.(*image.YCbCr)
+	switch {
+	case evenSize && isNRGBA && nrgba.Opaque():
 		opaqueHalfGray(nrgba, small, w, h)
-	} else {
+	case evenSize && isYCbCr:
+		ycbcrHalfGray(ycbcr, small, w, h)
+	default:
 		areaHalfGray(img, small, w, h)
 	}
-	out := make([]byte, len(small))
 	for y := 0; y < h; y++ {
 		for x := 0; x < w; x++ {
 			var v [9]int
@@ -39,7 +52,6 @@ func comparisonImage(img image.Image) []byte {
 			out[y*w+x] = byte(v[4])
 		}
 	}
-	return out
 }
 
 // 仕様: docs/spec/screenshot-capture.md#比較処理の性能と互換性
@@ -54,6 +66,25 @@ func opaqueHalfGray(img *image.NRGBA, small []byte, w, h int) {
 				for dx := 0; dx < 2; dx++ {
 					p := img.Pix[i+4*dx:]
 					sum += (int(p[0])*4899 + int(p[1])*9617 + int(p[2])*1868 + 8192) >> 14
+				}
+			}
+			small[y*w+x] = byte((sum + 2) / 4)
+		}
+	}
+}
+
+// 仕様: docs/spec/screenshot-capture.md#比較処理の性能と互換性
+// Even dimensions give all four input pixels equal area. RGBA64At preserves
+// the RGB conversion of At().RGBA() without allocating a color interface.
+func ycbcrHalfGray(img *image.YCbCr, small []byte, w, h int) {
+	origin := img.Rect.Min
+	for y := 0; y < h; y++ {
+		for x := 0; x < w; x++ {
+			sum := 0
+			for dy := 0; dy < 2; dy++ {
+				for dx := 0; dx < 2; dx++ {
+					p := img.RGBA64At(origin.X+2*x+dx, origin.Y+2*y+dy)
+					sum += (int(p.R>>8)*4899 + int(p.G>>8)*9617 + int(p.B>>8)*1868 + 8192) >> 14
 				}
 			}
 			small[y*w+x] = byte((sum + 2) / 4)
@@ -87,23 +118,34 @@ func areaHalfGray(img image.Image, small []byte, w, h int) {
 // 仕様: docs/spec/screenshot-capture.md#取得画像の受け渡しと保存後の比較
 // Dynamic capture saves exactly the frame just compared, including filtered noise.
 func (c *comparison) rebaseCompared() {
-	c.pixels = c.compared
+	if c.comparedPending {
+		c.promoteCompared()
+	}
 	c.history = nil
 }
 
+// 仕様: docs/spec/screenshot-capture.md#比較処理の性能と互換性
+// Swap buffers so the next comparison cannot overwrite the baseline.
+func (c *comparison) promoteCompared() {
+	c.pixels, c.compared = c.compared, c.pixels
+	c.comparedPending = false
+}
+
+// 仕様: docs/spec/screenshot-capture.md#取得画像の受け渡しと保存後の比較
 func (c *comparison) baseline(img image.Image) {
-	c.pixels = comparisonImage(img)
-	c.compared = nil
+	c.prepare(img)
+	c.promoteCompared()
 	c.size = img.Bounds().Size()
 	c.history = nil
 }
 
 // 仕様: docs/spec/screenshot-capture.md#受入基準 — 比較基準の画像は静止確認に含めない。
 func (c *comparison) changed(img image.Image, movingAverage bool) (changed, comparable bool) {
-	p := comparisonImage(img)
-	c.compared = p
+	c.prepare(img)
+	p := c.compared
 	if len(c.pixels) == 0 || img.Bounds().Size() != c.size {
-		c.pixels, c.size = p, img.Bounds().Size()
+		c.promoteCompared()
+		c.size = img.Bounds().Size()
 		c.history = nil
 		return false, false
 	}
@@ -124,7 +166,7 @@ func (c *comparison) changed(img image.Image, movingAverage bool) (changed, comp
 		score /= float64(len(c.history))
 	}
 	if score > 0.25 {
-		c.pixels = p
+		c.promoteCompared()
 		return true, true
 	}
 	return false, true

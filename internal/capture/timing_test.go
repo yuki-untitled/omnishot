@@ -13,7 +13,7 @@ func TestTimingPreservesThreeFreshComparisons(t *testing.T) {
 	engine.Trace = func(event Timing) { events = append(events, event) }
 	a := solid(8, 8, 0)
 	runFrames(t, engine, []device.Frame{frame(1, a), frame(2, a), frame(2, a), frame(3, a), frame(4, a)}, nil)
-	want := []string{"observe", "compare", "observe", "compare", "observe", "compare", "observe", "compare", "decision", "save_wait", "png", "metadata", "save", "notify"}
+	want := []string{"observe", "compare", "observe", "compare", "observe", "compare", "observe", "compare", "decision", "png", "save_wait", "metadata", "save", "notify"}
 	if len(events) != len(want) {
 		t.Fatalf("events: %v", events)
 	}

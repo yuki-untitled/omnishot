@@ -88,7 +88,9 @@ func (e *Engine) SetupAction(ctx context.Context, d device.Device) (string, erro
 	}
 	return e.Manager.SetupAction(ctx, d)
 }
-func (e *Engine) Start(ctx context.Context, id string) error {
+
+// 仕様: docs/spec/device-selection.md#実現内容what
+func (e *Engine) Start(ctx context.Context, target device.Device) error {
 	e.operation.Lock()
 	defer e.operation.Unlock()
 	e.mu.Lock()
@@ -98,7 +100,7 @@ func (e *Engine) Start(ctx context.Context, id string) error {
 	}
 	e.session = e.Store.Begin()
 	e.mu.Unlock()
-	d, err := e.Manager.Resolve(ctx, id)
+	d, err := e.Manager.ResolveSelected(ctx, target)
 	if err != nil {
 		return err
 	}
@@ -143,7 +145,14 @@ func (e *Engine) Stop() {
 	}
 }
 func (e *Engine) WaitManual() { e.manual.Lock(); e.manual.Unlock() }
-func (e *Engine) Manual(ctx context.Context, id string) error {
+
+// 仕様: docs/spec/manual-capture.md#実現内容what、docs/spec/screenshot-capture.md#受入基準
+func frameFresh(frame device.Frame, now time.Time) bool {
+	return frame.Image != nil && !frame.ReceivedAt.IsZero() && now.Sub(frame.ReceivedAt) < device.FrameFreshnessLimit
+}
+
+// 仕様: docs/spec/manual-capture.md#実現内容what、docs/spec/device-selection.md#実現内容what
+func (e *Engine) Manual(ctx context.Context, target device.Device) error {
 	if !e.manual.TryLock() {
 		return errors.New("手動撮影を処理中です")
 	}
@@ -162,11 +171,14 @@ func (e *Engine) Manual(ctx context.Context, id string) error {
 		if err != nil {
 			return err
 		}
+		if !frameFresh(frame, time.Now()) {
+			return errors.New("新しい画面の受信を待っています")
+		}
 		img = frame.Image
 	} else {
 		session = 0
 		var err error
-		d, err = e.Manager.Resolve(ctx, id)
+		d, err = e.Manager.ResolveSelected(ctx, target)
 		if err != nil {
 			return err
 		}
@@ -181,7 +193,15 @@ func (e *Engine) Manual(ctx context.Context, id string) error {
 	return e.save(img, d, e.Config().Prefix, true, session, 0)
 }
 
-// 仕様: docs/spec/web-ui-migration.md#撮影の進捗と完了
+// 仕様: docs/spec/screenshot-capture.md#pngの保存に失敗した場合
+type pngSaveError struct{ cause error }
+
+func (e *pngSaveError) Error() string {
+	return "撮影画像を保存できませんでした: " + e.cause.Error()
+}
+func (e *pngSaveError) Unwrap() error { return e.cause }
+
+// 仕様: docs/spec/web-ui-migration.md#撮影の進捗と完了、docs/spec/screenshot-capture.md#pngの保存に失敗した場合
 func (e *Engine) save(img image.Image, d device.Device, prefix string, manual bool, session, confirmed int) error {
 	started := e.traceStart()
 	meta := library.Metadata{DeviceName: d.Name, OS: d.OS, OSVersion: d.Version, Manual: manual}
@@ -194,12 +214,12 @@ func (e *Engine) save(img image.Image, d device.Device, prefix string, manual bo
 		item, err = e.Store.Save(img, prefix, meta, session)
 	}
 	if err != nil {
-		return err
+		return &pngSaveError{cause: err}
 	}
 	if e.Trace != nil {
 		savedAt := time.Now()
-		e.trace(Timing{Stage: "save_wait", At: detail.LockedAt, Duration: detail.LockWait})
 		e.trace(Timing{Stage: "png", At: detail.PNGAt, Duration: detail.PNG})
+		e.trace(Timing{Stage: "save_wait", At: detail.LockedAt, Duration: detail.LockWait})
 		e.trace(Timing{Stage: "metadata", At: detail.MetadataAt, Duration: detail.Metadata, Failed: detail.MetadataFailed})
 		e.trace(Timing{Stage: "save", At: savedAt, Duration: savedAt.Sub(started)})
 	}
@@ -229,6 +249,9 @@ func wait(ctx context.Context, d time.Duration) bool {
 		return true
 	}
 }
+
+// 仕様: docs/spec/device-selection.md#実現内容what
+// 仕様: docs/spec/screenshot-capture.md#pngの保存に失敗した場合
 func (e *Engine) run(ctx context.Context, d device.Device) error {
 	retries := 0
 	for ctx.Err() == nil {
@@ -248,6 +271,10 @@ func (e *Engine) run(ctx context.Context, d device.Device) error {
 			e.Log("撮影を停止しました")
 			return nil
 		}
+		var saveErr *pngSaveError
+		if errors.As(err, &saveErr) {
+			return err
+		}
 		if retries >= 2 {
 			e.Log(fmt.Sprintf("撮影を停止しました: %v", err))
 			return err
@@ -259,7 +286,7 @@ func (e *Engine) run(ctx context.Context, d device.Device) error {
 		if !wait(ctx, 1500*time.Millisecond) {
 			return nil
 		}
-		current, resolveErr := e.Manager.Resolve(ctx, d.ID)
+		current, resolveErr := e.Manager.ResolveSelected(ctx, d)
 		if resolveErr != nil {
 			if ctx.Err() != nil {
 				return nil
@@ -281,6 +308,24 @@ type frameSource interface {
 }
 
 func (e *Engine) consume(ctx context.Context, s frameSource, d device.Device) error {
+	// 仕様: docs/spec/bugs/LOCAL-017_ストリーム接続の一時的な切断で自動撮影全体が停止する.md#iphoneで有効な画像の受信が停止した場合
+	var failed <-chan struct{}
+	if stream, ok := s.(*device.Stream); ok {
+		failed = stream.Failed()
+	}
+	waitForCapture := func(delay time.Duration) error {
+		timer := time.NewTimer(delay)
+		defer timer.Stop()
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-failed:
+			_, err := s.Latest()
+			return err
+		case <-timer.C:
+			return ctx.Err()
+		}
+	}
 	// 仕様: docs/spec/web-ui-migration.md#撮影の進捗と完了
 	e.setProgress("receiving", 0, 0)
 	compare := comparison{}
@@ -296,8 +341,8 @@ func (e *Engine) consume(ctx context.Context, s frameSource, d device.Device) er
 		if !lastCheck.IsZero() {
 			delay = max(10*time.Millisecond, conf.Interval-time.Since(lastCheck))
 		}
-		if !wait(ctx, delay) {
-			break
+		if err := waitForCapture(delay); err != nil {
+			return err
 		}
 		// 仕様: docs/spec/screenshot-capture.md#取得画像の受け渡しと保存後の比較
 		// The interval has elapsed. Wait for a fresh frame without another polling interval.
@@ -376,17 +421,22 @@ func (e *Engine) consume(ctx context.Context, s frameSource, d device.Device) er
 			if changed {
 				e.setProgress("settling", 0, 0)
 				e.Log("変化を検知しました。待機しています…")
-				if !wait(ctx, conf.Settling) {
-					break
+				if err := waitForCapture(conf.Settling); err != nil {
+					return err
 				}
 				latest, er := s.Latest()
 				if er != nil {
 					return er
 				}
-				if latest.Image != nil {
-					frame = latest
-					last = latest.Sequence
+				// 仕様: docs/spec/screenshot-capture.md#受入基準
+				if !frameFresh(latest, time.Now()) {
+					compare.rebaseCompared()
+					e.setProgress("receiving", 0, 0)
+					e.Log("新しい画面を受信できなかったため、撮影を見送りました")
+					continue
 				}
+				frame = latest
+				last = latest.Sequence
 				take = true
 			} else {
 				e.setProgress("waiting", 0, 0)
@@ -430,8 +480,8 @@ func (e *Engine) consume(ctx context.Context, s frameSource, d device.Device) er
 				compare.rebaseCompared()
 			}
 			if conf.Mode == "静的" {
-				if !wait(ctx, 500*time.Millisecond) {
-					break
+				if err := waitForCapture(500 * time.Millisecond); err != nil {
+					return err
 				}
 				current, _ := s.Latest()
 				last = current.Sequence

@@ -28,6 +28,9 @@ type State struct {
 	Closing  bool             `json:"closing"`
 	Version  string           `json:"version"`
 	Release  *update.Release  `json:"release"`
+	// 仕様: docs/spec/gallery.md#一覧の更新負荷
+	GalleryRevision uint64                   `json:"galleryRevision"`
+	GalleryAddition *library.GalleryAddition `json:"galleryAddition,omitempty"`
 }
 
 // App exposes only application operations; lifecycle hooks are not bound to JavaScript.
@@ -106,16 +109,23 @@ func (a *App) begin(kind string) (func(), error) {
 }
 
 func (a *App) GetState(filter string, newest bool) State {
+	return a.getState(filter, newest, nil)
+}
+
+// 仕様: docs/spec/gallery.md#一覧の更新負荷
+func (a *App) GetStateSince(filter string, newest bool, revision uint64) State {
+	return a.getState(filter, newest, &revision)
+}
+
+// 仕様: docs/spec/gallery.md#一覧の更新負荷
+func (a *App) getState(filter string, newest bool, revision *uint64) State {
 	a.mu.Lock()
 	s := State{Devices: append([]device.Device{}, a.devices...), Logs: append([]string{}, a.logs...), Busy: a.busy, Closing: a.closing, Version: a.version, Release: a.release}
 	a.mu.Unlock()
 	s.Running = a.engine.Running()
 	// 仕様: docs/spec/web-ui-migration.md#撮影の進捗と完了
 	s.Progress = a.engine.Progress()
-	s.Groups = a.store.Groups(filter, newest)
-	if s.Groups == nil {
-		s.Groups = []library.Group{}
-	}
+	s.Groups, s.GalleryAddition, s.GalleryRevision = a.store.GallerySince(filter, newest, revision)
 	return s
 }
 
@@ -136,7 +146,7 @@ func (a *App) RefreshDevices() error {
 	return a.ctx.Err()
 }
 
-// 仕様: docs/spec/manual-capture.md、docs/spec/screenshot-capture.md
+// 仕様: docs/spec/manual-capture.md、docs/spec/screenshot-capture.md、docs/spec/device-selection.md#実現内容what
 func (a *App) Capture(kind, id string, settings Settings) error {
 	if id == "" {
 		return errors.New("撮影する端末を選択してください")
@@ -156,10 +166,19 @@ func (a *App) Capture(kind, id string, settings Settings) error {
 		return err
 	}
 	a.engine.Configure(c)
+	target := device.Device{ID: id}
+	a.mu.Lock()
+	for _, candidate := range a.devices {
+		if candidate.ID == id {
+			target = candidate
+			break
+		}
+	}
+	a.mu.Unlock()
 	if kind == "auto" {
-		err = a.engine.Start(a.ctx, id)
+		err = a.engine.Start(a.ctx, target)
 	} else {
-		err = a.engine.Manual(a.ctx, id)
+		err = a.engine.Manual(a.ctx, target)
 	}
 	done()
 	if err != nil && strings.Contains(err.Error(), "接続されていません") {

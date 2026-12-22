@@ -9,6 +9,9 @@ export interface State {
   // 仕様: docs/spec/web-ui-migration.md#撮影の進捗と完了
   progress: { phase: string; stable: number; required: number; lastFile: string; lastConfirmed: number; lastManual: boolean };
   devices: Device[]; groups: Group[]; logs: string[]; busy: string; running: boolean; closing: boolean; version: string;
+  // 仕様: docs/spec/gallery.md#一覧の更新負荷
+  galleryRevision: number;
+  galleryAddition?: { index: number; item: Item };
   release: { tag_name: string; html_url: string } | null;
 }
 export interface Settings { mode: string; prefix: string; interval: number; settling: number; frames: number }
@@ -16,6 +19,8 @@ export interface Settings { mode: string; prefix: string; interval: number; sett
 export interface Setup { Device: Device; Message: string; Action: string; InstallAppleDevices: boolean }
 interface API {
   GetState(filter: string, newest: boolean): Promise<State>;
+  // 仕様: docs/spec/gallery.md#一覧の更新負荷
+  GetStateSince(filter: string, newest: boolean, revision: number): Promise<Omit<State, 'groups'> & { groups: Group[] | null }>;
   RefreshDevices(): Promise<void>;
   Configure(settings: Settings): Promise<void>;
   Capture(kind: string, id: string, settings: Settings): Promise<void>;

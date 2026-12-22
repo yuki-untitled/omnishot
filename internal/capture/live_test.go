@@ -51,7 +51,7 @@ func TestLiveUSB(t *testing.T) {
 	}
 	engine := capture.New(manager, store, func(message string) { t.Log(message) }, func() {})
 	t.Run("StoppedManual", func(t *testing.T) {
-		if err := engine.Manual(ctx, d.ID); err != nil {
+		if err := engine.Manual(ctx, d); err != nil {
 			t.Fatal(err)
 		}
 		groups := store.Groups("すべて", false)
@@ -129,7 +129,7 @@ func TestLiveUSB(t *testing.T) {
 			}
 			// 前のモードで保存した画像を、このモードの成功に数えない。
 			previousAutomatic, _ := count()
-			if err := engine.Start(ctx, d.ID); err != nil {
+			if err := engine.Start(ctx, d); err != nil {
 				t.Fatal(err)
 			}
 			defer engine.Stop()
@@ -154,7 +154,7 @@ func TestLiveUSB(t *testing.T) {
 				}
 			}
 			_, before := count()
-			if err := engine.Manual(ctx, d.ID); err != nil {
+			if err := engine.Manual(ctx, d); err != nil {
 				t.Fatal(err)
 			}
 			_, after := count()

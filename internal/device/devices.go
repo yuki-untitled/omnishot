@@ -88,6 +88,11 @@ func androidHint(state string) string {
 	}
 }
 func (m *Manager) IOSDevices(ctx context.Context) []Device {
+	return m.iosDevices(ctx, "")
+}
+
+// 仕様: docs/spec/device-selection.md#実現内容what
+func (m *Manager) iosDevices(ctx context.Context, selected string) []Device {
 	connections, _ := usbConnections(ctx)
 	out, _, err := m.run(ctx, 3*time.Second, "go-ios", false, "list")
 	if err != nil {
@@ -99,7 +104,7 @@ func (m *Manager) IOSDevices(ctx context.Context) []Device {
 		var ids []string
 		json.Unmarshal(obj["deviceList"], &ids)
 		for _, id := range ids {
-			if seen[id] || connections != nil && connections[id] != "USB" {
+			if (selected != "" && id != selected) || seen[id] || connections != nil && connections[id] != "USB" {
 				continue
 			}
 			seen[id] = true
@@ -122,12 +127,25 @@ func (m *Manager) List(ctx context.Context) []Device {
 	return append(m.IOSDevices(ctx), m.Android(ctx, false)...)
 }
 func (m *Manager) Resolve(ctx context.Context, id string) (Device, error) {
+	return m.ResolveSelected(ctx, Device{ID: id})
+}
+
+// 仕様: docs/spec/device-selection.md#実現内容what
+func (m *Manager) ResolveSelected(ctx context.Context, target Device) (Device, error) {
+	id := target.ID
 	if id == "" {
 		return Device{}, errors.New("撮影する端末を選択してください")
 	}
-	devices := m.List(ctx)
+	list := m.List
+	switch target.OS {
+	case "iOS":
+		list = func(ctx context.Context) []Device { return m.iosDevices(ctx, id) }
+	case "Android":
+		list = func(ctx context.Context) []Device { return m.Android(ctx, false) }
+	}
+	devices := list(ctx)
 	if len(devices) == 0 && pause(ctx, time.Second) {
-		devices = m.List(ctx)
+		devices = list(ctx)
 	}
 	for _, d := range devices {
 		if d.ID == id {

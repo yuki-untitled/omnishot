@@ -55,6 +55,12 @@ type Group struct {
 	Items   []Item
 }
 
+// 仕様: docs/spec/gallery.md#一覧の更新負荷
+type GalleryAddition struct {
+	Index int  `json:"index"`
+	Item  Item `json:"item"`
+}
+
 // 仕様: docs/spec/capture-metadata.md#保存処理の性能
 // Buffers remain GC-reclaimable; compression remains at the default level.
 type pngBufferPool struct{ sync.Pool }
@@ -78,11 +84,17 @@ type SaveTiming struct {
 type Store struct {
 	pngBuffers pngBufferPool
 	mu         sync.RWMutex
-	Dir        string
-	items      map[string]Item
-	sessions   map[int]Session
-	next       int
-	Warning    func(error)
+	// 仕様: docs/spec/capture-metadata.md#保存処理の性能
+	exportFiles sync.RWMutex
+	Dir         string
+	items       map[string]Item
+	// 仕様: docs/spec/gallery.md#一覧の更新負荷
+	galleryRevision   uint64
+	lastAddedRevision uint64
+	lastAdded         Item
+	sessions          map[int]Session
+	next              int
+	Warning           func(error)
 }
 
 func New(dir string) (*Store, error) {
@@ -118,6 +130,7 @@ func (s *Store) RenameSession(id int, name string) {
 	}
 	v.Name = string([]rune(clean(name))[:min(len([]rune(clean(name))), 50)])
 	s.sessions[id] = v
+	s.galleryRevision++
 }
 func (s *Store) Rename(file, name string) error {
 	s.mu.Lock()
@@ -128,10 +141,13 @@ func (s *Store) Rename(file, name string) error {
 	}
 	v.Name = clean(name)
 	s.items[file] = v
+	s.galleryRevision++
 	return s.persist()
 }
+
+// 仕様: docs/spec/capture-metadata.md#保存処理の性能
 func (s *Store) persist() error {
-	data, err := json.MarshalIndent(s.items, "", "  ")
+	data, err := json.Marshal(s.items)
 	if err != nil {
 		return err
 	}
@@ -155,15 +171,6 @@ func (s *Store) SaveMeasured(img image.Image, prefix string, meta Metadata, sess
 // 仕様: docs/spec/capture-metadata.md#保存処理の性能
 func (s *Store) save(img image.Image, prefix string, meta Metadata, session int, timing *SaveTiming) (Item, error) {
 	var started time.Time
-	if timing != nil {
-		started = time.Now()
-	}
-	s.mu.Lock()
-	if timing != nil {
-		timing.LockedAt = time.Now()
-		timing.LockWait = timing.LockedAt.Sub(started)
-	}
-	defer s.mu.Unlock()
 	at := time.Now()
 	meta.CapturedAt = at.Format("2006-01-02 15:04:05")
 	meta.Width = img.Bounds().Dx()
@@ -210,7 +217,22 @@ func (s *Store) save(img image.Image, prefix string, meta Metadata, session int,
 		timing.PNG = timing.PNGAt.Sub(started)
 	}
 	item := Item{File: file, At: at, Session: session, Meta: meta}
+	if timing != nil {
+		started = time.Now()
+	}
+	s.mu.Lock()
+	if timing != nil {
+		timing.LockedAt = time.Now()
+		timing.LockWait = timing.LockedAt.Sub(started)
+	}
+	_, replaced := s.items[file]
 	s.items[file] = item
+	s.galleryRevision++
+	// 仕様: docs/spec/gallery.md#一覧の更新負荷
+	if !replaced {
+		s.lastAddedRevision = s.galleryRevision
+		s.lastAdded = item
+	}
 	// Metadata failure must not invalidate an already written image.
 	if timing != nil {
 		started = time.Now()
@@ -221,12 +243,13 @@ func (s *Store) save(img image.Image, prefix string, meta Metadata, session int,
 		timing.Metadata = timing.MetadataAt.Sub(started)
 		timing.MetadataFailed = metadataErr != nil
 	}
-	if metadataErr != nil && s.Warning != nil {
-		s.Warning(metadataErr)
-	}
 	if v, ok := s.sessions[session]; ok && len(v.Order) > 0 {
 		v.Order = append(v.Order, file)
 		s.sessions[session] = v
+	}
+	s.mu.Unlock()
+	if metadataErr != nil && s.Warning != nil {
+		s.Warning(metadataErr)
 	}
 	return item, nil
 }
@@ -272,7 +295,11 @@ func (s *Store) Read(file string) ([]byte, error) {
 	}
 	return os.ReadFile(p)
 }
+
+// 仕様: docs/spec/capture-metadata.md#保存処理の性能
 func (s *Store) Delete(files []string) error {
+	s.exportFiles.Lock()
+	defer s.exportFiles.Unlock()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	paths := make([]string, len(files))
@@ -291,15 +318,84 @@ func (s *Store) Delete(files []string) error {
 			return err
 		}
 		delete(s.items, files[i])
+		s.galleryRevision++
 	}
 	return s.persist()
 }
 func (s *Store) Groups(filter string, newest bool) []Group {
+	groups, _ := s.GroupsSince(filter, newest, nil)
+	return groups
+}
+
+// 仕様: docs/spec/gallery.md#一覧の更新負荷
+func (s *Store) GroupsSince(filter string, newest bool, since *uint64) ([]Group, uint64) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
+	if since != nil && *since == s.galleryRevision {
+		return nil, s.galleryRevision
+	}
+	return s.groupsLocked(filter, newest), s.galleryRevision
+}
+
+// 仕様: docs/spec/gallery.md#一覧の更新負荷
+func (s *Store) GallerySince(filter string, newest bool, since *uint64) ([]Group, *GalleryAddition, uint64) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	revision := s.galleryRevision
+	if since != nil {
+		if *since == revision {
+			return nil, nil, revision
+		}
+		if revision > 0 && *since == revision-1 && s.lastAddedRevision == revision {
+			added := s.lastAdded
+			if !matchesFilter(added, filter) {
+				return nil, nil, revision
+			}
+			session := s.sessions[added.Session]
+			if session.ID == added.Session && len(session.Order) == 0 {
+				index, hasPrevious := 0, false
+				for _, item := range s.items {
+					if item.Session != added.Session || item.File == added.File || !matchesFilter(item, filter) {
+						continue
+					}
+					hasPrevious = true
+					if itemBefore(item, added, newest) {
+						index++
+					}
+				}
+				if hasPrevious {
+					return nil, &GalleryAddition{Index: index, Item: added}, revision
+				}
+			}
+		}
+	}
+	return s.groupsLocked(filter, newest), nil, revision
+}
+
+// 仕様: docs/spec/gallery.md#一覧の更新負荷
+func matchesFilter(item Item, filter string) bool {
+	return filter == "" || filter == "すべて" || item.Meta.OS == filter
+}
+
+// 仕様: docs/spec/gallery.md#一覧の更新負荷
+func itemBefore(a, b Item, newest bool) bool {
+	if a.At.Equal(b.At) {
+		if newest {
+			return a.File > b.File
+		}
+		return a.File < b.File
+	}
+	if newest {
+		return a.At.After(b.At)
+	}
+	return a.At.Before(b.At)
+}
+
+// 仕様: docs/spec/gallery.md#一覧の更新負荷
+func (s *Store) groupsLocked(filter string, newest bool) []Group {
 	groups := map[int][]Item{}
 	for _, item := range s.items {
-		if filter != "すべて" && filter != "" && item.Meta.OS != filter {
+		if !matchesFilter(item, filter) {
 			continue
 		}
 		groups[item.Session] = append(groups[item.Session], item)
@@ -342,16 +438,7 @@ func (s *Store) Groups(filter string, newest bool) []Group {
 					return ra < rb
 				}
 			}
-			if a.At.Equal(b.At) {
-				if newest {
-					return a.File > b.File
-				}
-				return a.File < b.File
-			}
-			if newest {
-				return a.At.After(b.At)
-			}
-			return a.At.Before(b.At)
+			return itemBefore(a, b, newest)
 		})
 		result = append(result, Group{session, items})
 	}
@@ -361,8 +448,11 @@ func (s *Store) ResetOrder() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for id, v := range s.sessions {
-		v.Order = nil
-		s.sessions[id] = v
+		if len(v.Order) > 0 {
+			v.Order = nil
+			s.sessions[id] = v
+			s.galleryRevision++
+		}
 	}
 }
 func (s *Store) Move(source, target string, newest bool) error {
@@ -419,6 +509,7 @@ func (s *Store) Move(source, target string, newest bool) error {
 		}
 	}
 	s.sessions[a.Session] = session
+	s.galleryRevision++
 	return nil
 }
 func zipName(s string) string {
@@ -444,22 +535,37 @@ func ExportName(item Item) string {
 	}
 	return name + ".png"
 }
-func (s *Store) Export(w io.Writer, files []string, numbered bool) error {
+
+// 仕様: docs/spec/capture-metadata.md#保存処理の性能
+func (s *Store) exportItems(files []string) ([]Item, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	// Validate the complete input before writing any ZIP entry (LOCAL-009).
+	items := make([]Item, 0, len(files))
 	for _, file := range files {
-		if _, ok := s.items[file]; !ok {
-			return os.ErrNotExist
+		item, ok := s.items[file]
+		if !ok {
+			return nil, os.ErrNotExist
 		}
 		if _, err := s.path(file); err != nil {
-			return err
+			return nil, err
 		}
+		items = append(items, item)
+	}
+	return items, nil
+}
+
+// 仕様: docs/spec/capture-metadata.md#保存処理の性能
+func (s *Store) Export(w io.Writer, files []string, numbered bool) error {
+	s.exportFiles.RLock()
+	defer s.exportFiles.RUnlock()
+	items, err := s.exportItems(files)
+	if err != nil {
+		return err
 	}
 	archive := zip.NewWriter(w)
 	names := map[string]int{}
-	for i, file := range files {
-		item := s.items[file]
+	for i, item := range items {
 		name := ExportName(item)
 		if numbered {
 			name = fmt.Sprintf("%03d_%s", i+1, name)
@@ -474,7 +580,11 @@ func (s *Store) Export(w io.Writer, files []string, numbered bool) error {
 			archive.Close()
 			return err
 		}
-		p, _ := s.path(file)
+		p, err := s.path(item.File)
+		if err != nil {
+			archive.Close()
+			return err
+		}
 		f, err := os.Open(p)
 		if err != nil {
 			archive.Close()
